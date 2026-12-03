@@ -24,7 +24,7 @@ public sealed class HubDbContext(DbContextOptions<HubDbContext> options) : DbCon
 
     public DbSet<AppError> AppErrors => Set<AppError>();
 
-
+    public DbSet<InsightReport> InsightReports => Set<InsightReport>();
 
     public static void Configure(DbContextOptionsBuilder options, string connectionString)
     {
@@ -114,6 +114,25 @@ public sealed class HubDbContext(DbContextOptions<HubDbContext> options) : DbCon
                 .HasFilter("plane_state = 'Pending'");
         });
 
+        modelBuilder.Entity<InsightReport>(entity =>
+        {
+            entity.ToTable("insight_reports");
+            entity.HasKey(report => report.Id);
+            entity.Property(report => report.Id).ValueGeneratedNever();
+            entity.Property(report => report.Kind).HasMaxLength(64);
+            entity.Property(report => report.Title).HasMaxLength(255);
+            entity.Property(report => report.PeriodKey).HasMaxLength(64);
+            entity.Property(report => report.RecipientName).HasMaxLength(255);
+            entity.Property(report => report.RecipientEmail).HasMaxLength(320);
+            entity.Property(report => report.FileName).HasMaxLength(255);
+            entity.Property(report => report.ContentType).HasMaxLength(128);
+            entity.Property(report => report.State).HasConversion<string>().HasMaxLength(16);
+            entity.Property(report => report.Note).HasMaxLength(1000);
+            entity.HasIndex(report => new { report.ReportId, report.Resend })
+                .IsUnique()
+                .HasDatabaseName("ux_insight_reports_delivery");
+        });
+
         modelBuilder.Entity<TeamNotification>(entity =>
         {
             entity.ToTable("team_notifications");
@@ -172,6 +191,11 @@ public sealed class HubDbContext(DbContextOptions<HubDbContext> options) : DbCon
             entity.HasOne(reply => reply.Conversation)
                 .WithMany()
                 .HasForeignKey(reply => reply.ConversationId)
+                .IsRequired(false)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(reply => reply.InsightReport)
+                .WithMany()
+                .HasForeignKey(reply => reply.InsightReportId)
                 .IsRequired(false)
                 .OnDelete(DeleteBehavior.Cascade);
             entity.HasIndex(reply => new { reply.State, reply.NextAttemptAt })

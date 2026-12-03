@@ -22,4 +22,10 @@ public sealed class HubOptions
 
     /// <summary>Optional shared key apps must send as X-App-Key to POST /api/errors. Empty: no key needed.</summary>
     public string? AppErrorKey { get; set; }
+
+    /// <summary>Shared secret Intellifer Insights signs its reports with (its Reports__HubSecret). Empty: reports are refused.</summary>
+    public string? InsightsSecret { get; set; }
+
+    /// <summary>For testing: forward reports to these emails only (comma-separated). Empty: to everyone.</summary>
+    public string? InsightsOnlyTo { get; set; }
 }

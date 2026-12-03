@@ -193,7 +193,13 @@ public sealed class GmailMailboxClient(IOptions<GmailOptions> options, ILogger<G
     /// Replies inside an existing thread so the customer sees it under their original email. With no
     /// <paramref name="threadId"/> it sends a new email instead (e.g. to an employee).
     /// </summary>
-    public async Task<string?> SendReplyAsync(string threadId, string to, string subject, string body, CancellationToken cancellationToken)
+    public async Task<string?> SendReplyAsync(
+        string threadId,
+        string to,
+        string subject,
+        string body,
+        OutboundAttachment? attachment,
+        CancellationToken cancellationToken)
     {
         string? inReplyTo = null;
         var references = "";
@@ -210,23 +216,8 @@ public sealed class GmailMailboxClient(IOptions<GmailOptions> options, ILogger<G
             references = string.Join(' ', new[] { last is null ? null : Header(last, "References"), inReplyTo }.Where(value => !string.IsNullOrWhiteSpace(value)));
         }
 
-        const string Crlf = "\r\n";
-        var mime = new StringBuilder();
-        mime.Append("To: ").Append(SingleLine(to)).Append(Crlf);
-        mime.Append("Subject: =?UTF-8?B?").Append(Convert.ToBase64String(Encoding.UTF8.GetBytes(SingleLine(subject)))).Append("?=").Append(Crlf);
-        if (!string.IsNullOrWhiteSpace(inReplyTo))
-        {
-            mime.Append("In-Reply-To: ").Append(SingleLine(inReplyTo)).Append(Crlf);
-            mime.Append("References: ").Append(SingleLine(references)).Append(Crlf);
-        }
-
-        mime.Append("MIME-Version: 1.0").Append(Crlf);
-        mime.Append("Content-Type: text/plain; charset=UTF-8").Append(Crlf);
-        mime.Append("Content-Transfer-Encoding: base64").Append(Crlf).Append(Crlf);
-        var normalized = body.Replace(Crlf, "\n").Replace("\n", Crlf);
-        mime.Append(Convert.ToBase64String(Encoding.UTF8.GetBytes(normalized), Base64FormattingOptions.InsertLineBreaks));
-
-        var raw = Convert.ToBase64String(Encoding.UTF8.GetBytes(mime.ToString()))
+        var mime = EmailMime.Build(to, subject, body, inReplyTo, references, attachment);
+        var raw = Convert.ToBase64String(Encoding.UTF8.GetBytes(mime))
             .Replace('+', '-').Replace('/', '_').TrimEnd('=');
         var sent = await Service.Users.Messages.Send(new Message { Raw = raw, ThreadId = isReply ? threadId : null }, UserId)
             .ExecuteAsync(cancellationToken);
@@ -234,9 +225,6 @@ public sealed class GmailMailboxClient(IOptions<GmailOptions> options, ILogger<G
             sent.Id, isReply ? threadId : "");
         return sent.Id;
     }
-
-    // Header values must not contain line breaks (header injection).
-    private static string SingleLine(string value) => value.Replace("\r", " ").Replace("\n", " ").Trim();
 
     private GmailService Service
     {

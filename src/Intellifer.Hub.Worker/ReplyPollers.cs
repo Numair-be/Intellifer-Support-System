@@ -158,3 +158,25 @@ public sealed class AppErrorPoller(IServiceScopeFactory scopes, ILogger<AppError
         }
     }
 }
+
+/// <summary>Queues the email and WhatsApp message of each report from Intellifer Insights.</summary>
+public sealed class InsightReportPoller(IServiceScopeFactory scopes, ILogger<InsightReportPoller> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<InsightReportForwarder>().RunOnceAsync(stoppingToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+            {
+                logger.LogError(exception, "Forwarding Insights reports failed");
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken);
+        }
+    }
+}

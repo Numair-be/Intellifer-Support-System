@@ -379,6 +379,104 @@ namespace Intellifer.Hub.Infrastructure.Persistence.Migrations
                     b.ToTable("messages", (string)null);
                 });
 
+            modelBuilder.Entity("Intellifer.Hub.Domain.Entities.InsightReport", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<byte[]>("Content")
+                        .HasColumnType("bytea")
+                        .HasColumnName("content");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("content_type");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("file_name");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("kind");
+
+                    b.Property<DateTimeOffset?>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_attempt_at");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("note");
+
+                    b.Property<string>("PeriodKey")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("period_key");
+
+                    b.Property<DateTimeOffset>("ReceivedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("received_at");
+
+                    b.Property<string>("RecipientEmail")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)")
+                        .HasColumnName("recipient_email");
+
+                    b.Property<string>("RecipientName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("recipient_name");
+
+                    b.Property<Guid>("ReportId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("report_id");
+
+                    b.Property<int>("Resend")
+                        .HasColumnType("integer")
+                        .HasColumnName("resend");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("state");
+
+                    b.Property<string>("Summary")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("summary");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("title");
+
+                    b.HasKey("Id")
+                        .HasName("pk_insight_reports");
+
+                    b.HasIndex("ReportId", "Resend")
+                        .IsUnique()
+                        .HasDatabaseName("ux_insight_reports_delivery");
+
+                    b.ToTable("insight_reports", (string)null);
+                });
+
             modelBuilder.Entity("Intellifer.Hub.Domain.Entities.MessageAttachment", b =>
                 {
                     b.Property<Guid>("Id")
@@ -496,6 +594,10 @@ namespace Intellifer.Hub.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(512)")
                         .HasColumnName("external_message_id");
 
+                    b.Property<Guid?>("InsightReportId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("insight_report_id");
+
                     b.Property<DateTimeOffset?>("NextAttemptAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("next_attempt_at");
@@ -538,6 +640,9 @@ namespace Intellifer.Hub.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("ConversationId")
                         .HasDatabaseName("ix_outbound_messages_conversation_id");
+
+                    b.HasIndex("InsightReportId")
+                        .HasDatabaseName("ix_outbound_messages_insight_report_id");
 
                     b.HasIndex("State", "NextAttemptAt")
                         .HasDatabaseName("ix_outbound_queue")
@@ -695,7 +800,15 @@ namespace Intellifer.Hub.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .HasConstraintName("fk_outbound_messages_conversations_conversation_id");
 
+                    b.HasOne("Intellifer.Hub.Domain.Entities.InsightReport", "InsightReport")
+                        .WithMany()
+                        .HasForeignKey("InsightReportId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("fk_outbound_messages_insight_reports_insight_report_id");
+
                     b.Navigation("Conversation");
+
+                    b.Navigation("InsightReport");
                 });
 
             modelBuilder.Entity("Intellifer.Hub.Domain.Entities.TeamNotification", b =>

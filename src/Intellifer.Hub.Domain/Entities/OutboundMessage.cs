@@ -19,6 +19,11 @@ public sealed class OutboundMessage
 
     public Conversation? Conversation { get; set; }
 
+    /// <summary>The Insights report whose PDF is attached, if any.</summary>
+    public Guid? InsightReportId { get; set; }
+
+    public InsightReport? InsightReport { get; set; }
+
     public ChannelType Channel { get; set; }
 
     /// <summary>Email address, or WhatsApp chat id.</summary>

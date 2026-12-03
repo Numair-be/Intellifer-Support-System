@@ -23,6 +23,9 @@ public static partial class HubEndpoints
         // Apps on the server report errors here (optionally with the shared APP_ERROR_KEY), not with the hub's admin key.
         app.MapPost("/api/errors", ReceiveAppError);
 
+        // End of day/week/month/year reports from Intellifer Insights, signed with INSIGHTS_SECRET.
+        app.MapPost("/insights/reports", InsightReportEndpoint.ReceiveAsync);
+
         app.MapGet("/health/openwa", async (IOpenWaSessionProbe probe, IChannelHealthStore health, CancellationToken cancellationToken) =>
         {
             var live = await probe.ProbeAsync(cancellationToken);

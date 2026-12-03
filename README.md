@@ -165,6 +165,35 @@ docker compose -p intellifer exec hub-db psql -U intellifer -d intellifer_hub -c
    from app_error_reports order by received_at desc limit 10;"
 ```
 
+## Reports from Intellifer Insights
+
+Insights posts each person's end of day, week, month or year report to the hub, which forwards it **to that person only**: an email with the PDF attached, and the summary with the PDF on WhatsApp when Odoo has a work phone for their work email.
+
+1. Make a shared secret (`openssl rand -hex 32`). Put it in the hub's `.env` as `INSIGHTS_SECRET` and in Insights as `Reports__HubSecret`, then run `./deploy.sh`.
+2. Set `Reports__HubUrl` in Insights to `http://hub-api:8080/insights/reports`, and add `insights-web` to the hub's Docker network in the Insights `docker-compose.yml` (keep the networks it already has):
+
+   ```yaml
+   services:
+     insights-web:
+       networks:
+         - intellifer
+   networks:
+     intellifer:
+       external: true
+   ```
+
+The hub answers `200` once a report is stored, `409` for one it already has (same `id` and `resend`), `401` for a wrong signature or a timestamp more than 5 minutes off, and `503` when `INSIGHTS_SECRET` is empty. If Odoo cannot be reached after several tries, the report goes out by email only. PDFs are deleted from the hub after 7 days.
+
+To try it on yourself first, set `INSIGHTS_ONLY_TO=you@example.com` (comma-separated for several). Reports for anyone else are accepted but **not sent**, and Insights still shows them as sent.
+
+See what happened to recent reports:
+
+```bash
+docker compose -p intellifer exec hub-db psql -U intellifer -d intellifer_hub -c \
+  "select r.received_at, r.kind, r.recipient_email, r.state, m.channel, m.state as sent, left(coalesce(m.error, r.note),80) as note
+   from insight_reports r left join outbound_messages m on m.insight_report_id = r.id order by r.received_at desc limit 20;"
+```
+
 ## Settings
 
 All in `.env` (documented in `.env.example`). The ones most likely to change:
@@ -223,6 +252,7 @@ Queues that retry on their own and keep a reason when they give up: `messages.pl
 | `GET /api/customers/lookup?channel=&sender=` | `X-Api-Key` |
 | `GET /api/plane/check` | `X-Api-Key` |
 | `GET /api/team?project=` | `X-Api-Key` |
+| `POST /insights/reports` | signature (`INSIGHTS_SECRET`) |
 | `POST /api/errors` | none, or `X-App-Key` when `APP_ERROR_KEY` is set |
 
 ## Development

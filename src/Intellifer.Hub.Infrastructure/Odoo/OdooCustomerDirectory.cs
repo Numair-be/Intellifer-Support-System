@@ -18,7 +18,7 @@ public sealed class OdooCustomerDirectory(
     IHttpClientFactory httpClients,
     IOptions<OdooOptions> options,
     CustomerMatcher matcher,
-    ILogger<OdooCustomerDirectory> logger) : ICustomerDirectory
+    ILogger<OdooCustomerDirectory> logger) : ICustomerDirectory, IEmployeeDirectory
 {
     public const string HttpClientName = "odoo";
 
@@ -56,6 +56,22 @@ public sealed class OdooCustomerDirectory(
         IsConfigured
             ? WithLoginAsync(uid => ReadProjectEmployeesAsync(uid, projectNames, cancellationToken), cancellationToken)
             : Task.FromResult<IReadOnlyList<TeamMember>?>(null);
+
+    /// <summary>
+    /// Employees with this work email. "=ilike" treats _ and % in the address as wildcards, so callers compare exactly.
+    /// </summary>
+    public Task<IReadOnlyList<TeamMember>> FindEmployeesAsync(string workEmail, CancellationToken cancellationToken) =>
+        IsConfigured
+            ? WithLoginAsync<IReadOnlyList<TeamMember>>(
+                async uid => ToTeamMembers(await ExecuteAsync(
+                    uid,
+                    EmployeeModel,
+                    "search_read",
+                    new JsonArray(new JsonArray(new JsonArray("work_email", "=ilike", workEmail))),
+                    new JsonObject { ["fields"] = EmployeeFields() },
+                    cancellationToken)),
+                cancellationToken)
+            : Task.FromResult<IReadOnlyList<TeamMember>>([]);
 
     private async Task<T> WithLoginAsync<T>(Func<int, Task<T>> call, CancellationToken cancellationToken)
     {
@@ -148,16 +164,21 @@ public sealed class OdooCustomerDirectory(
             EmployeeModel,
             "read",
             new JsonArray(new JsonArray(project.EmployeeIds.Select(id => (JsonNode)id).ToArray())),
-            new JsonObject { ["fields"] = new JsonArray("name", "mobile_phone", "phone", "work_phone", "work_email", "email") },
+            new JsonObject { ["fields"] = EmployeeFields() },
             cancellationToken);
-        // Work numbers only, never private ones: Work Mobile, then Phone, then Work Phone.
-        return result.EnumerateArray()
+        return ToTeamMembers(result);
+    }
+
+    private static JsonArray EmployeeFields() => new("name", "mobile_phone", "phone", "work_phone", "work_email", "email");
+
+    // Work numbers only, never private ones: Work Mobile, then Phone, then Work Phone.
+    private static List<TeamMember> ToTeamMembers(JsonElement employees) =>
+        employees.EnumerateArray()
             .Select(row => new TeamMember(
                 Text(row, "name") ?? "",
                 Text(row, "work_email") ?? Text(row, "email"),
                 Text(row, "mobile_phone") ?? Text(row, "phone") ?? Text(row, "work_phone")))
             .ToList();
-    }
 
     // many2many fields come back as a list of ids.
     private static IEnumerable<int> Ids(JsonElement row, string name) =>

@@ -30,5 +30,8 @@ public interface IWhatsAppGateway
 
     Task<string?> SendTextAsync(string chatId, string text, CancellationToken cancellationToken);
 
+    /// <summary>Sends a file with a caption (at most 1,024 characters).</summary>
+    Task<string?> SendDocumentAsync(string chatId, OutboundAttachment document, string caption, CancellationToken cancellationToken);
+
     Task<(byte[] Data, string ContentType)> DownloadMediaAsync(string chatId, string messageId, CancellationToken cancellationToken);
 }

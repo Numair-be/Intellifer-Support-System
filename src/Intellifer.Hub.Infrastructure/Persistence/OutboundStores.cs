@@ -112,7 +112,10 @@ public sealed class OutboundQueue(HubDbContext db) : IOutboundQueue
                 reply.ThreadKey,
                 reply.Subject,
                 reply.Body,
-                reply.Attempts))
+                reply.Attempts,
+                reply.InsightReport == null
+                    ? null
+                    : new OutboundAttachment(reply.InsightReport.FileName, reply.InsightReport.ContentType, reply.InsightReport.Content)))
             .AsNoTracking()
             .ToListAsync(cancellationToken);
     }

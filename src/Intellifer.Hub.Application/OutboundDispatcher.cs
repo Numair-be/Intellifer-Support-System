@@ -25,6 +25,9 @@ public sealed class OutboundDispatcher(
                 if (!byChannel.TryGetValue(job.Channel, out var sender) || !sender.IsConfigured)
                     throw new InvalidOperationException($"No {job.Channel} sender is configured.");
 
+                if (job.Attachment is { Content: null })
+                    throw new InvalidOperationException("The attached report has been deleted. Resend it from Insights.");
+
                 var externalId = await sender.SendAsync(job, cancellationToken);
                 await queue.MarkSentAsync(job.Id, externalId, clock.GetUtcNow(), cancellationToken);
                 sent++;

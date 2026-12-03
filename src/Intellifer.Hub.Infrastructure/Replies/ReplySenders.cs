@@ -12,5 +12,5 @@ public sealed class GmailReplySender(GmailMailboxClient gmail) : IReplySender
     public bool IsConfigured => gmail.IsConfigured;
 
     public Task<string?> SendAsync(OutboundJob reply, CancellationToken cancellationToken) =>
-        gmail.SendReplyAsync(reply.ThreadKey, reply.Recipient, reply.Subject ?? "Update on your request", reply.Body, cancellationToken);
+        gmail.SendReplyAsync(reply.ThreadKey, reply.Recipient, reply.Subject ?? "Update on your request", reply.Body, reply.Attachment, cancellationToken);
 }

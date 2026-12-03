@@ -125,6 +125,25 @@ public sealed class OpenWaGateway(
         return Text(document.RootElement, "messageId") ?? Text(document.RootElement, "id");
     }
 
+    public async Task<string?> SendDocumentAsync(string chatId, OutboundAttachment document, string caption, CancellationToken cancellationToken)
+    {
+        var sessionId = await SessionIdAsync(cancellationToken);
+        using var response = await SendAsync(
+            HttpMethod.Post,
+            $"/api/sessions/{sessionId}/messages/send-document",
+            new JsonObject
+            {
+                ["chatId"] = chatId,
+                ["base64"] = Convert.ToBase64String(document.Content ?? []),
+                ["mimetype"] = document.ContentType,
+                ["filename"] = document.FileName,
+                ["caption"] = TextClip.Clip(caption, 1_024)
+            },
+            cancellationToken,
+            timeoutSeconds: 120);
+        return Text(response.RootElement, "messageId") ?? Text(response.RootElement, "id");
+    }
+
     public async Task<(byte[] Data, string ContentType)> DownloadMediaAsync(
         string chatId,
         string messageId,
@@ -236,13 +255,18 @@ public sealed class OpenWaGateway(
         return request;
     }
 
-    private async Task<JsonDocument> SendAsync(HttpMethod method, string path, JsonObject? body, CancellationToken cancellationToken)
+    private async Task<JsonDocument> SendAsync(
+        HttpMethod method,
+        string path,
+        JsonObject? body,
+        CancellationToken cancellationToken,
+        int timeoutSeconds = 30)
     {
         if (!IsConfigured)
             throw new OpenWaApiException("OpenWA is not configured. Set OPENWA_URL and WA_API_KEY.");
 
         using var request = Request(method, path, body);
-        using var timeout = Timeout(cancellationToken, 30);
+        using var timeout = Timeout(cancellationToken, timeoutSeconds);
         using var response = await Client.SendAsync(request, timeout.Token);
         if (!response.IsSuccessStatusCode)
             throw await ErrorAsync(response, $"{method} {path.Split('?')[0]}", timeout.Token);
@@ -305,7 +329,9 @@ public sealed class OpenWaReplySender(IWhatsAppGateway gateway) : IReplySender
     public bool IsConfigured => gateway.IsConfigured;
 
     public Task<string?> SendAsync(OutboundJob reply, CancellationToken cancellationToken) =>
-        gateway.SendTextAsync(reply.Recipient, reply.Body, cancellationToken);
+        reply.Attachment is { } document
+            ? gateway.SendDocumentAsync(reply.Recipient, document, reply.Body, cancellationToken)
+            : gateway.SendTextAsync(reply.Recipient, reply.Body, cancellationToken);
 }
 
 /// <summary>Fetches WhatsApp images that were too large to come inline with the webhook.</summary>

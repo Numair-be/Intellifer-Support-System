@@ -31,6 +31,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<IAttachmentStore, AttachmentStore>();
         services.AddScoped<ITeamNotificationStore, TeamNotificationStore>();
         services.AddScoped<IAppErrorStore, AppErrorStore>();
+        services.AddScoped<IInsightReportStore, InsightReportStore>();
         // Employees assigned to the project in Odoo.
         services.AddScoped<IProjectTeamDirectory, OdooTeamDirectory>();
         services.AddSingleton<IReplySender, GmailReplySender>();
@@ -47,6 +48,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddHttpClient(OdooCustomerDirectory.HttpClientName);
         // Singleton so the Odoo login and field list are fetched once, not per message.
         services.AddSingleton<OdooCustomerDirectory>();
+        services.AddSingleton<IEmployeeDirectory>(provider => provider.GetRequiredService<OdooCustomerDirectory>());
         services.AddSingleton<ICustomerDirectory>(provider => provider.GetRequiredService<OdooCustomerDirectory>());
         return services;
     }

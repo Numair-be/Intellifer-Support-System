@@ -75,7 +75,7 @@ public sealed class TeamNotifier(
     public IEnumerable<OutboundDraft> Compose(TeamNotificationJob job, TeamMember member)
     {
         var settings = options.Value;
-        var chatId = WhatsAppChatId(member.Phone);
+        var chatId = WhatsAppChat.FromPhone(normalizer, member.Phone);
         var email = string.IsNullOrWhiteSpace(member.Email) ? null : member.Email.Trim();
         var channels = (settings.TeamChannels ?? "whatsapp").ToLowerInvariant();
 
@@ -119,16 +119,6 @@ public sealed class TeamNotifier(
         if (member.Email is not null && string.Equals(member.Email.Trim(), job.CustomerKey, StringComparison.OrdinalIgnoreCase))
             return true;
         return member.Phone is not null && normalizer.Normalize(ChannelType.WhatsApp, member.Phone) == job.CustomerKey;
-    }
-
-    /// <summary>WhatsApp chat id for a phone number in any format: +91 98765 43210 -> 919876543210@c.us.</summary>
-    private string? WhatsAppChatId(string? phone)
-    {
-        if (string.IsNullOrWhiteSpace(phone))
-            return null;
-        var e164 = normalizer.Normalize(ChannelType.WhatsApp, phone);
-        var digits = new string(e164.Where(char.IsDigit).ToArray());
-        return e164.StartsWith('+') && digits.Length >= 8 ? digits + "@c.us" : null;
     }
 
     private static string? IntakeLink(PlaneOptions settings, Guid projectId) =>

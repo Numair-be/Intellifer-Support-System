@@ -24,6 +24,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddScoped<OutboundDispatcher>();
         services.AddScoped<AttachmentDispatcher>();
         services.AddScoped<TeamNotifier>();
+        services.AddScoped<InsightReportForwarder>();
         services.AddScoped<AppErrorIntake>();
         services.AddScoped<AppErrorDispatcher>();
         services.AddSingleton<OpenWaEventInterpreter>();

@@ -12,6 +12,7 @@ public sealed class GmailOptions
 
     public string Mailbox { get; set; } = "me";
 
+    /// <summary>0: never read the mailbox, only send.</summary>
     public int PollIntervalSeconds { get; set; } = 45;
 
     public int BootstrapDays { get; set; } = 7;

@@ -11,6 +11,12 @@ public sealed class GmailPoller(
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (options.Value.PollIntervalSeconds <= 0)
+        {
+            logger.LogInformation("Reading the Gmail mailbox is off (GMAIL_POLL_INTERVAL_SECONDS=0).");
+            return;
+        }
+
         var interval = TimeSpan.FromSeconds(Math.Clamp(options.Value.PollIntervalSeconds, 15, 300));
         while (!stoppingToken.IsCancellationRequested)
         {
