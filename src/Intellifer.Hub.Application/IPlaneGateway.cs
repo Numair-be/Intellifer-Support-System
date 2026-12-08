@@ -49,7 +49,8 @@ public sealed record PlaneJob(
     string? ThreadKey = null,
     DateTimeOffset? ConversationLastInboundAt = null,
     bool PlaneClosed = false,
-    DateTimeOffset? TicketLastMessageAt = null);
+    DateTimeOffset? TicketLastMessageAt = null,
+    bool Encrypted = false);
 
 /// <summary>The Postgres queue of messages waiting to be sent to Plane.</summary>
 public interface IPlaneQueue

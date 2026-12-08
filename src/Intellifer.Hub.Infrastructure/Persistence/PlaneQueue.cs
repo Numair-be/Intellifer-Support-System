@@ -40,7 +40,8 @@ public sealed class PlaneQueue(HubDbContext db) : IPlaneQueue
                 message.Conversation.PlaneClosed,
                 db.Messages
                     .Where(other => other.ConversationId == message.ConversationId && other.PlaneState == PlaneSyncState.Sent)
-                    .Max(other => (DateTimeOffset?)other.ReceivedAt)))
+                    .Max(other => (DateTimeOffset?)other.ReceivedAt),
+                message.Encrypted))
             .AsNoTracking()
             .ToListAsync(cancellationToken);
     }

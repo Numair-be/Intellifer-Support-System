@@ -14,7 +14,15 @@ public sealed record GmailFetchedMessage(
     IReadOnlyList<string> LabelIds,
     IReadOnlyList<string> AttachmentNames,
     DateTimeOffset ReceivedAt,
-    IReadOnlyList<GmailImagePart>? Images = null);
+    IReadOnlyList<GmailImagePart>? Images = null,
+    bool Encrypted = false,
+    string? DecryptionError = null,
+    DecryptedContent? Decrypted = null);
+
+/// <summary>The decrypted text, HTML and files of an encrypted email.</summary>
+public sealed record DecryptedContent(string? To, string? Text, string? Html, IReadOnlyList<MailFile> Files);
+
+public sealed record MailFile(string FileName, string ContentType, byte[] Data);
 
 /// <summary>An image part of an email: its data inline, or an attachment id to download it.</summary>
 /// <param name="IsInline">Shown inside the email body (pasted screenshot or signature logo) rather than attached.</param>

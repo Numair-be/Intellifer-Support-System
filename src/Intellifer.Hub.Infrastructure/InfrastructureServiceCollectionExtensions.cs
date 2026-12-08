@@ -24,6 +24,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<IGmailSyncStateStore, GmailSyncStateStore>();
         services.AddScoped<IChannelHealthStore, ChannelHealthStore>();
         services.AddScoped<IInboundQuery, InboundQuery>();
+        services.AddSingleton<SmimeReader>();
         services.AddSingleton<GmailMailboxClient>();
         services.AddSingleton<IGmailMailbox>(provider => provider.GetRequiredService<GmailMailboxClient>());
         services.AddScoped<IPlaneStatusStore, PlaneStatusStore>();
@@ -32,6 +33,9 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<ITeamNotificationStore, TeamNotificationStore>();
         services.AddScoped<IAppErrorStore, AppErrorStore>();
         services.AddScoped<IInsightReportStore, InsightReportStore>();
+        services.AddScoped<IEncryptedMailOutbox, EncryptedMailOutbox>();
+        services.AddHttpClient(EncryptedMailApiClient.HttpClientName);
+        services.AddScoped<IEncryptedMailApi, EncryptedMailApiClient>();
         // Employees assigned to the project in Odoo.
         services.AddScoped<IProjectTeamDirectory, OdooTeamDirectory>();
         services.AddSingleton<IReplySender, GmailReplySender>();

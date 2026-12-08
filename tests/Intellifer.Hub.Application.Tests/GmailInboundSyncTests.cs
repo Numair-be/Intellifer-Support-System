@@ -96,11 +96,62 @@ public sealed class GmailInboundSyncTests
         Assert.Contains("limit is 5 MB", attachments[2].SkipReason);
     }
 
+    [Fact]
+    public async Task Encrypted_mail_queues_its_files_and_gets_a_conversation_of_its_own()
+    {
+        var mailbox = new FakeMailbox
+        {
+            Profile = new GmailProfile("support@example.com", "100"),
+            RecentIds = ["secret", "plain"],
+            History = new GmailHistoryPage("150", [])
+        };
+        var log = new MailFile("app.log", "text/plain", "log"u8.ToArray());
+        mailbox.Messages["secret"] = Message("secret", "t-1", "Alerts <alerts@client.example>", "Error alert", "ERROR: timeout") with
+        {
+            Encrypted = true,
+            Decrypted = new DecryptedContent("support@example.com", "ERROR: timeout", null, [log])
+        };
+        mailbox.Messages["plain"] = Message("plain", "t-2", "ada@example.com", "Hi", "Hello");
+        var outbox = new MemoryOutbox();
+        var intake = new MemoryIntake();
+
+        await Create(mailbox, new MemoryHistory(), intake, new MemoryHealth(), outbox).RunOnceAsync(CancellationToken.None);
+
+        var (gmailId, files) = Assert.Single(outbox.Queued);
+        Assert.Equal("secret", gmailId);
+        Assert.Same(log, Assert.Single(files));
+        var encrypted = intake.Messages.Single(message => message.ExternalMessageId == "secret");
+        Assert.True(encrypted.Encrypted);
+        Assert.Equal("t-1#secret", encrypted.ThreadKey);
+        Assert.Equal("t-2", intake.Messages.Single(message => message.ExternalMessageId == "plain").ThreadKey);
+    }
+
+    private sealed class MemoryOutbox : IEncryptedMailOutbox
+    {
+        public List<(string GmailId, IReadOnlyList<MailFile> Files)> Queued { get; } = [];
+
+        public Task QueueAsync(string gmailMessageId, IReadOnlyList<MailFile> files, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            if (Queued.All(row => row.GmailId != gmailMessageId))
+                Queued.Add((gmailMessageId, files));
+            return Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyList<EncryptedFileJob>> GetDueAsync(int take, DateTimeOffset now, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<EncryptedFileJob>>([]);
+
+        public Task MarkSentAsync(Guid id, ApiAnswer answer, DateTimeOffset now, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task MarkFailedAsync(Guid id, string error, ApiAnswer? answer, DateTimeOffset? retryAt, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+    }
+
     private static GmailInboundSync Create(
         FakeMailbox mailbox,
         MemoryHistory history,
         MemoryIntake intake,
-        MemoryHealth health) =>
+        MemoryHealth health,
+        MemoryOutbox? outbox = null) =>
         new(
             mailbox,
             history,
@@ -109,6 +160,8 @@ public sealed class GmailInboundSyncTests
             health,
             Microsoft.Extensions.Options.Options.Create(new GmailOptions { BootstrapDays = 7, BootstrapMaxMessages = 20 }),
             Microsoft.Extensions.Options.Options.Create(new PlaneOptions()),
+            outbox ?? new MemoryOutbox(),
+            TimeProvider.System,
             NullLogger<GmailInboundSync>.Instance);
 
     private static GmailFetchedMessage Message(

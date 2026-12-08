@@ -16,7 +16,10 @@ using Microsoft.Extensions.Options;
 
 namespace Intellifer.Hub.Infrastructure.Gmail;
 
-public sealed class GmailMailboxClient(IOptions<GmailOptions> options, ILogger<GmailMailboxClient> logger) : IGmailMailbox
+public sealed class GmailMailboxClient(
+    IOptions<GmailOptions> options,
+    SmimeReader smime,
+    ILogger<GmailMailboxClient> logger) : IGmailMailbox
 {
     private readonly object _gate = new();
     private GmailService? _service;
@@ -103,6 +106,16 @@ public sealed class GmailMailboxClient(IOptions<GmailOptions> options, ILogger<G
         return ids;
     }
 
+    /// <summary>Message ids matching a Gmail search, newest first. Used by the manual check only.</summary>
+    public async Task<IReadOnlyList<string>> SearchMessageIdsAsync(string query, int maxMessages, CancellationToken cancellationToken)
+    {
+        var request = Service.Users.Messages.List(UserId);
+        request.Q = query;
+        request.MaxResults = maxMessages;
+        var response = await request.ExecuteAsync(cancellationToken);
+        return response.Messages?.Select(message => message.Id).Where(id => !string.IsNullOrWhiteSpace(id)).Select(id => id!).ToList() ?? [];
+    }
+
     public async Task<GmailFetchedMessage?> GetMessageAsync(string messageId, CancellationToken cancellationToken)
     {
         var request = Service.Users.Messages.Get(UserId, messageId);
@@ -121,12 +134,14 @@ public sealed class GmailMailboxClient(IOptions<GmailOptions> options, ILogger<G
         var files = new List<string>();
         var images = new List<GmailImagePart>();
         Collect(message.Payload, 0, texts, files, images);
-        var plain = texts.FirstOrDefault(text => text.Mime == "text/plain").Data;
-        var html = texts.FirstOrDefault(text => text.Mime == "text/html").Data;
         var received = message.InternalDate is > 0
             ? DateTimeOffset.FromUnixTimeMilliseconds(message.InternalDate.Value)
             : DateTimeOffset.UtcNow;
+        if (IsEncrypted(message.Payload, 0))
+            return await DecryptAsync(message, messageId, received, cancellationToken);
 
+        var plain = texts.FirstOrDefault(text => text.Mime == "text/plain").Data;
+        var html = texts.FirstOrDefault(text => text.Mime == "text/html").Data;
         return new GmailFetchedMessage(
             message.Id ?? messageId,
             message.ThreadId ?? messageId,
@@ -139,6 +154,55 @@ public sealed class GmailMailboxClient(IOptions<GmailOptions> options, ILogger<G
             received,
             images);
     }
+
+    /// <summary>
+    /// An S/MIME encrypted email: fetches it whole and decrypts it. When that fails the message is still stored, with
+    /// the reason as its text, so it is not lost and the mailbox keeps moving.
+    /// </summary>
+    private async Task<GmailFetchedMessage> DecryptAsync(
+        Message message,
+        string messageId,
+        DateTimeOffset received,
+        CancellationToken cancellationToken)
+    {
+        DecryptedMail? mail = null;
+        string? problem = null;
+        try
+        {
+            var request = Service.Users.Messages.Get(UserId, message.Id ?? messageId);
+            request.Format = UsersResource.MessagesResource.GetRequest.FormatEnum.Raw;
+            var raw = await request.ExecuteAsync(cancellationToken);
+            mail = smime.Read(DecodeBase64UrlBytes(raw.Raw ?? ""), cancellationToken);
+            logger.LogInformation("Decrypted encrypted email {MessageId} from {From}", message.Id, Header(message, "From"));
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            problem = exception.Message;
+            logger.LogError("Could not decrypt encrypted email {MessageId} from {From}: {Error}", message.Id, Header(message, "From"), problem);
+        }
+
+        var subject = Header(message, "Subject");
+        return new GmailFetchedMessage(
+            message.Id ?? messageId,
+            message.ThreadId ?? messageId,
+            Header(message, "From"),
+            string.IsNullOrWhiteSpace(subject) || subject.Trim() == "..." ? mail?.Subject ?? subject : subject,
+            mail is null
+                ? $"[Encrypted email (S/MIME) that the hub could not decrypt: {problem}]"
+                : mail.Plain ?? mail.Html ?? "",
+            mail is not null && mail.Plain is null && mail.Html is not null,
+            message.LabelIds?.ToArray() ?? [],
+            mail?.AttachmentNames ?? [],
+            received,
+            mail?.Images ?? [],
+            Encrypted: true,
+            Decrypted: mail is null ? null : new DecryptedContent(Header(message, "To"), mail.Plain, mail.Html, mail.Files),
+            DecryptionError: problem is null ? null : TextClip.Clip(problem, 1_000));
+    }
+
+    private static bool IsEncrypted(MessagePart? part, int depth) =>
+        part is not null && depth <= 20
+            && (SmimeReader.IsSmime(part.MimeType, part.Filename) || (part.Parts?.Any(child => IsEncrypted(child, depth + 1)) ?? false));
 
     public async Task<byte[]> GetAttachmentAsync(string messageId, string attachmentId, CancellationToken cancellationToken)
     {

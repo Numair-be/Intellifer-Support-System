@@ -26,6 +26,12 @@ public sealed record InboundMessage
 
     public string? CorrelationId { get; init; }
 
+    /// <summary>The email arrived S/MIME encrypted.</summary>
+    public bool Encrypted { get; init; }
+
+    /// <summary>Why an encrypted email could not be decrypted; null when it was.</summary>
+    public string? DecryptionError { get; init; }
+
     /// <summary>Set by intake when the message reads like a bug or error report for Plane.</summary>
     public bool FlaggedAsIssue { get; init; }
 

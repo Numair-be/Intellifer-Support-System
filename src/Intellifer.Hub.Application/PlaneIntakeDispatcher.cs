@@ -93,16 +93,18 @@ public sealed class PlaneIntakeDispatcher(
     private async Task<int> OpenTicketAsync(List<PlaneJob> burst, PlaneOptions settings, CancellationToken cancellationToken)
     {
         var first = burst[0];
+        // Encrypted email skips the usual rules: no waiting for the conversation to go quiet, no keyword check.
+        var encrypted = burst.Any(job => job.Encrypted);
         var quiet = TimeSpan.FromSeconds(Math.Clamp(
             first.Channel == ChannelType.WhatsApp ? settings.WhatsAppQuietSeconds : settings.EmailQuietSeconds, 0, 3_600));
         var lastMessageAt = first.ConversationLastInboundAt ?? burst.Max(job => job.ReceivedAt);
-        if (clock.GetUtcNow() - lastMessageAt < quiet)
+        if (!encrypted && clock.GetUtcNow() - lastMessageAt < quiet)
             return 0; // still writing; look again on a later run
 
         try
         {
             // Judged as one text, so "it's not" + "working" across two messages still counts.
-            if (!classifier.IsIssue(
+            if (!encrypted && !classifier.IsIssue(
                     string.Join('\n', burst.Select(job => job.Subject).Distinct()),
                     string.Join('\n', burst.Select(job => job.Body))))
             {

@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Intellifer.Hub.Application\Intellifer.Hub.Application.csproj" />
+    <ProjectReference Include="..\..\src\Intellifer.Hub.Infrastructure\Intellifer.Hub.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>

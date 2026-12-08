@@ -26,6 +26,8 @@ public sealed class HubDbContext(DbContextOptions<HubDbContext> options) : DbCon
 
     public DbSet<InsightReport> InsightReports => Set<InsightReport>();
 
+    public DbSet<EncryptedMailFile> EncryptedMailFiles => Set<EncryptedMailFile>();
+
     public static void Configure(DbContextOptionsBuilder options, string connectionString)
     {
         if (!connectionString.Contains("GSS Encryption Mode", StringComparison.OrdinalIgnoreCase))
@@ -73,6 +75,10 @@ public sealed class HubDbContext(DbContextOptions<HubDbContext> options) : DbCon
             entity.HasIndex(message => new { message.ConversationId, message.ReceivedAt });
             entity.Property(message => message.PlaneState).HasConversion<string>().HasMaxLength(16);
             entity.Property(message => message.PlaneError).HasMaxLength(1000);
+            entity.Property(message => message.DecryptionError).HasMaxLength(1000);
+            entity.HasIndex(message => message.ReceivedAt)
+                .HasDatabaseName("ix_messages_encrypted")
+                .HasFilter("encrypted");
             // The Plane queue only ever scans pending rows.
             entity.HasIndex(message => new { message.PlaneState, message.PlaneNextAttemptAt })
                 .HasDatabaseName("ix_messages_plane_queue")
@@ -112,6 +118,24 @@ public sealed class HubDbContext(DbContextOptions<HubDbContext> options) : DbCon
             entity.HasIndex(error => new { error.PlaneState, error.PlaneNextAttemptAt })
                 .HasDatabaseName("ix_app_error_reports_queue")
                 .HasFilter("plane_state = 'Pending'");
+        });
+
+        modelBuilder.Entity<EncryptedMailFile>(entity =>
+        {
+            entity.ToTable("encrypted_mail_files");
+            entity.HasKey(file => file.Id);
+            entity.Property(file => file.Id).ValueGeneratedNever();
+            entity.Property(file => file.GmailMessageId).HasMaxLength(512);
+            entity.Property(file => file.FileName).HasMaxLength(255);
+            entity.Property(file => file.ContentType).HasMaxLength(128);
+            entity.Property(file => file.State).HasConversion<string>().HasMaxLength(16);
+            entity.Property(file => file.Error).HasMaxLength(1000);
+            entity.HasIndex(file => new { file.GmailMessageId, file.FileIndex })
+                .IsUnique()
+                .HasDatabaseName("ux_encrypted_mail_files_email");
+            entity.HasIndex(file => new { file.State, file.NextAttemptAt })
+                .HasDatabaseName("ix_encrypted_mail_files_queue")
+                .HasFilter("state = 'Pending'");
         });
 
         modelBuilder.Entity<InsightReport>(entity =>

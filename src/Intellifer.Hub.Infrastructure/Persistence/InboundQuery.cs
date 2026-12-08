@@ -27,6 +27,66 @@ public sealed class InboundQuery(HubDbContext db) : IInboundQuery
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<EncryptedEmailSummary>> ListEncryptedEmailsAsync(
+        int take,
+        bool failedOnly,
+        CancellationToken cancellationToken)
+    {
+        var rows = await db.Messages
+            .Where(message => message.Encrypted && (!failedOnly || message.DecryptionError != null))
+            .OrderByDescending(message => message.ReceivedAt)
+            .Take(take)
+            .Select(message => new
+            {
+                message.Id,
+                message.ConversationId,
+                message.ReceivedAt,
+                message.SenderNormalized,
+                message.Subject,
+                message.DecryptionError,
+                Preview = message.Body.Substring(0, Math.Min(message.Body.Length, 300)),
+                message.Conversation.CustomerName,
+                message.Conversation.CustomerProject,
+                message.PlaneState,
+                message.PlaneError,
+                message.Conversation.PlaneProjectId,
+                message.Conversation.PlaneSequenceId,
+                message.ExternalMessageId
+            })
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+
+        var ids = rows.Select(row => row.ExternalMessageId).ToList();
+        var files = (await db.EncryptedMailFiles
+                .Where(file => ids.Contains(file.GmailMessageId))
+                .OrderBy(file => file.FileIndex)
+                .Select(file => new { file.GmailMessageId, file.FileName, file.ContentType, file.Size, file.State, file.ResponseStatus, file.Response, file.Error, file.SentAt })
+                .AsNoTracking()
+                .ToListAsync(cancellationToken))
+            .ToLookup(file => file.GmailMessageId);
+
+        return rows.Select(row => new EncryptedEmailSummary(
+                row.Id,
+                row.ConversationId,
+                row.ReceivedAt,
+                row.SenderNormalized,
+                row.Subject,
+                row.DecryptionError is null,
+                row.DecryptionError,
+                row.Preview,
+                row.CustomerName,
+                row.CustomerProject,
+                row.PlaneState?.ToString(),
+                row.PlaneError,
+                row.PlaneProjectId,
+                row.PlaneSequenceId,
+                files[row.ExternalMessageId]
+                    .Select(file => new EncryptedFileResult(
+                        file.FileName, file.ContentType, file.Size, file.State.ToString(), file.ResponseStatus, file.Response, file.Error, file.SentAt))
+                    .ToList()))
+            .ToList();
+    }
+
     public async Task<IReadOnlyList<MessageSummary>?> ListMessagesAsync(
         Guid conversationId,
         int take,

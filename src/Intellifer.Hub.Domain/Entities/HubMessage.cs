@@ -28,6 +28,12 @@ public sealed class HubMessage
 
     public string? CorrelationId { get; set; }
 
+    /// <summary>The email arrived S/MIME encrypted.</summary>
+    public bool Encrypted { get; set; }
+
+    /// <summary>Why an encrypted email could not be decrypted; null when it was.</summary>
+    public string? DecryptionError { get; set; }
+
     public DateTimeOffset ReceivedAt { get; set; }
 
     public DateTimeOffset IngestedAt { get; set; }

@@ -108,6 +108,12 @@ services:
       Gmail__BootstrapDays: ${GMAIL_BOOTSTRAP_DAYS:-7}
       Gmail__BootstrapMaxMessages: ${GMAIL_BOOTSTRAP_MAX_MESSAGES:-50}
       Gmail__ProcessedLabel: ${GMAIL_PROCESSED_LABEL:-Support}
+      Gmail__SmimePfxPath: ${SMIME_PFX_PATH:-}
+      Gmail__SmimePfxPassword: ${SMIME_PFX_PASSWORD:-}
+      EncryptedMail__ApiUrl: ${ENCRYPTED_MAIL_API_URL:-}
+      EncryptedMail__ApiKey: ${ENCRYPTED_MAIL_API_KEY:-}
+      EncryptedMail__ApiKeyHeader: ${ENCRYPTED_MAIL_API_KEY_HEADER:-X-Api-Key}
+      EncryptedMail__FileField: ${ENCRYPTED_MAIL_API_FILE_FIELD:-file}
       OpenWa__BaseUrl: http://openwa:2785
       OpenWa__ApiKey: ${WA_API_KEY:-dev-only-openwa-api-key}
       OpenWa__WebhookSecret: ${OPENWA_WEBHOOK_SECRET:-dev-only-openwa-secret}
@@ -132,6 +138,9 @@ services:
       Plane__StatusPollMinutes: ${PLANE_STATUS_POLL_MINUTES:-2}
       Plane__ReplySignature: ${REPLY_SIGNATURE:-Intellifer Support}
       Plane__IntakeKeywords: ${PLANE_INTAKE_KEYWORDS:-bug,bugs,error,errors,issue,issues,problem,not working,doesn't work,does not work,isn't working,is not working,broken,crash,crashes,crashed,crashing,exception,failed,failing,failure,glitch,unable to,fix}
+    volumes:
+      # Certificates for encrypted email: the SMIME_CERTS_DIR folder on the server is /certs inside. Read-only.
+      - ${SMIME_CERTS_DIR:-./certs}:/certs:ro
     depends_on:
       hub-db:
         condition: service_healthy

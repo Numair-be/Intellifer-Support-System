@@ -12,5 +12,8 @@ public sealed class GmailReplySender(GmailMailboxClient gmail) : IReplySender
     public bool IsConfigured => gmail.IsConfigured;
 
     public Task<string?> SendAsync(OutboundJob reply, CancellationToken cancellationToken) =>
-        gmail.SendReplyAsync(reply.ThreadKey, reply.Recipient, reply.Subject ?? "Update on your request", reply.Body, reply.Attachment, cancellationToken);
+        gmail.SendReplyAsync(GmailThread(reply.ThreadKey), reply.Recipient, reply.Subject ?? "Update on your request", reply.Body, reply.Attachment, cancellationToken);
+
+    /// <summary>An encrypted email's conversation key is "thread#message"; Gmail only knows the thread.</summary>
+    public static string GmailThread(string threadKey) => threadKey.Split('#')[0];
 }

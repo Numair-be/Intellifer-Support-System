@@ -251,6 +251,91 @@ namespace Intellifer.Hub.Infrastructure.Persistence.Migrations
                     b.ToTable("conversations", (string)null);
                 });
 
+            modelBuilder.Entity("Intellifer.Hub.Domain.Entities.EncryptedMailFile", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<byte[]>("Content")
+                        .HasColumnType("bytea")
+                        .HasColumnName("content");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("content_type");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("error");
+
+                    b.Property<int>("FileIndex")
+                        .HasColumnType("integer")
+                        .HasColumnName("file_index");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("file_name");
+
+                    b.Property<string>("GmailMessageId")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("gmail_message_id");
+
+                    b.Property<DateTimeOffset?>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_attempt_at");
+
+                    b.Property<string>("Response")
+                        .HasColumnType("text")
+                        .HasColumnName("response");
+
+                    b.Property<int?>("ResponseStatus")
+                        .HasColumnType("integer")
+                        .HasColumnName("response_status");
+
+                    b.Property<DateTimeOffset?>("SentAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("sent_at");
+
+                    b.Property<long>("Size")
+                        .HasColumnType("bigint")
+                        .HasColumnName("size");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("state");
+
+                    b.HasKey("Id")
+                        .HasName("pk_encrypted_mail_files");
+
+                    b.HasIndex("GmailMessageId", "FileIndex")
+                        .IsUnique()
+                        .HasDatabaseName("ux_encrypted_mail_files_email");
+
+                    b.HasIndex("State", "NextAttemptAt")
+                        .HasDatabaseName("ix_encrypted_mail_files_queue")
+                        .HasFilter("state = 'Pending'");
+
+                    b.ToTable("encrypted_mail_files", (string)null);
+                });
+
             modelBuilder.Entity("Intellifer.Hub.Domain.Entities.GmailSyncState", b =>
                 {
                     b.Property<string>("Mailbox")
@@ -294,11 +379,20 @@ namespace Intellifer.Hub.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(64)")
                         .HasColumnName("correlation_id");
 
+                    b.Property<string>("DecryptionError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("decryption_error");
+
                     b.Property<string>("Direction")
                         .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)")
                         .HasColumnName("direction");
+
+                    b.Property<bool>("Encrypted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("encrypted");
 
                     b.Property<string>("ExternalMessageId")
                         .IsRequired()
@@ -368,6 +462,10 @@ namespace Intellifer.Hub.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_messages");
+
+                    b.HasIndex("ReceivedAt")
+                        .HasDatabaseName("ix_messages_encrypted")
+                        .HasFilter("encrypted");
 
                     b.HasIndex("ConversationId", "ReceivedAt")
                         .HasDatabaseName("ix_messages_conversation_id_received_at");

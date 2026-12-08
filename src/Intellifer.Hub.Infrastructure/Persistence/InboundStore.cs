@@ -98,6 +98,8 @@ public sealed class InboundStore(HubDbContext db) : IInboundStore
                 HasMedia = message.HasMedia,
                 MediaSummary = message.MediaSummary,
                 CorrelationId = message.CorrelationId,
+                Encrypted = message.Encrypted,
+                DecryptionError = message.DecryptionError,
                 ReceivedAt = message.ReceivedAt,
                 IngestedAt = now,
                 // Every message waits in the Plane queue; the dispatcher judges each burst of messages together.

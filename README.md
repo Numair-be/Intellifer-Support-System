@@ -111,6 +111,49 @@ While the Google app's consent screen is in **Testing**, the refresh token expir
 
 The worker polls the mailbox every 45 seconds, labels stored mail `Support`, and skips mail the mailbox sent itself.
 
+### Encrypted email (S/MIME)
+
+Clients can send encrypted email to the support address: either the whole email encrypted, or an ordinary email with an `smime.p7m` attachment (whatever type it is labelled with). The attachment may be binary or base64; it may hold an email, plain text or a file. The hub decrypts it with the support mailbox's certificate and private key, then treats it like any other email: the same Odoo client check, keywords, Plane ticket and status replies. Replies are sent unencrypted.
+
+1. Keep the `.pfx` in a folder on the server, e.g. `C:\certs` (by default the hub uses a `certs` folder next to `docker-compose.yml`). Never commit it.
+2. In `.env`: `SMIME_CERTS_DIR=/mnt/c/certs` (that folder as WSL sees it), `SMIME_PFX_PATH=/certs/<file>.pfx` (always `/certs/`: that is the folder inside the hub) and `SMIME_PFX_PASSWORD=<its password>` (in single quotes if it contains `$`).
+3. Run `./deploy.sh`.
+
+**Encrypted email skips the usual rules.** It always opens a ticket: no keyword check and no waiting for the conversation to go quiet. Each encrypted email gets its own ticket and its own status updates, even when Gmail puts several in one thread. The sender must still be an Odoo client contact, because that is how the hub knows the project.
+
+**Files go to an API.** Each file in a decrypted email is uploaded on its own to `ENCRYPTED_MAIL_API_URL`:
+
+```
+POST <ENCRYPTED_MAIL_API_URL>
+Content-Type: multipart/form-data   (the file in the field ENCRYPTED_MAIL_API_FILE_FIELD, "file" by default, with its name and type)
+X-Hub-Delivery: <id of this file, the same on every retry>
+X-Hub-Email-Id: <Gmail id of the email>
+X-Api-Key: <ENCRYPTED_MAIL_API_KEY>   (header name from ENCRYPTED_MAIL_API_KEY_HEADER; left out when no key is set)
+```
+
+The API's status and response body are kept (up to 100,000 characters) and shown by `GET /api/emails/encrypted`. A 2xx answer counts as done and the stored file is deleted. A 5xx, 408 or 429 answer, a timeout or no answer is retried with backoff (1 minute, doubling, at most 2 hours apart, 10 tries). Any other answer (a 4xx) is kept as a refusal and not retried. Until `ENCRYPTED_MAIL_API_URL` is set, files wait in the `encrypted_mail_files` queue.
+
+**Check it by hand** (inside the running worker; changes nothing: no tickets, no database, no labels):
+
+```bash
+# the API's endpoints and their upload fields, read from its /openapi.json
+docker compose exec hub-worker dotnet Intellifer.Hub.Worker.dll --check-encrypted --show-api
+# find encrypted emails (default search: filename:p7m newer_than:30d), decrypt them, upload their files, show the API's answers
+docker compose exec hub-worker dotnet Intellifer.Hub.Worker.dll --check-encrypted
+docker compose exec hub-worker dotnet Intellifer.Hub.Worker.dll --check-encrypted --query "subject:alert newer_than:2d" --no-upload
+```
+
+This also works for email the hub itself ignores, such as one the support address sent to itself.
+
+List encrypted emails, newest first, with whether each was decrypted, the reason if not, the client and the Plane ticket:
+
+```bash
+curl -s -H "X-Api-Key: $HUB_API_KEY" "API/api/emails/encrypted?take=20"
+curl -s -H "X-Api-Key: $HUB_API_KEY" "API/api/emails/encrypted?failed=true"   # only the ones that could not be decrypted
+```
+
+The `.cer` is the public half: it is what the client encrypts with, so it stays with them. Signed content inside is unwrapped but the signature is not checked. Email that cannot be decrypted is stored with the reason as its text and logged as an error (`docker compose -p intellifer logs hub-worker | grep -i decrypt`).
+
 ## Connect Odoo
 
 `ODOO_URL`, `ODOO_DB`, `ODOO_LOGIN`, `ODOO_API_KEY` in `.env`. The hub uses Odoo's standard `/jsonrpc` endpoint and only reads:
@@ -252,6 +295,7 @@ Queues that retry on their own and keep a reason when they give up: `messages.pl
 | `GET /api/customers/lookup?channel=&sender=` | `X-Api-Key` |
 | `GET /api/plane/check` | `X-Api-Key` |
 | `GET /api/team?project=` | `X-Api-Key` |
+| `GET /api/emails/encrypted?take=&failed=` | `X-Api-Key` |
 | `POST /insights/reports` | signature (`INSIGHTS_SECRET`) |
 | `POST /api/errors` | none, or `X-App-Key` when `APP_ERROR_KEY` is set |
 

@@ -180,3 +180,25 @@ public sealed class InsightReportPoller(IServiceScopeFactory scopes, ILogger<Ins
         }
     }
 }
+
+/// <summary>Sends decrypted emails to ENCRYPTED_MAIL_API_URL.</summary>
+public sealed class EncryptedMailPoller(IServiceScopeFactory scopes, ILogger<EncryptedMailPoller> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<EncryptedMailForwarder>().RunOnceAsync(stoppingToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+            {
+                logger.LogError(exception, "Sending decrypted emails to the API failed");
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken);
+        }
+    }
+}

@@ -291,6 +291,21 @@ public sealed class PlaneIntakeDispatcherTests
     }
 
     [Fact]
+    public async Task Encrypted_email_opens_a_ticket_without_keywords_or_waiting()
+    {
+        _queue.Due.Add(Job(Guid.NewGuid(), "Daily report attached.", Now.AddSeconds(-5)) with
+        {
+            ConversationLastInboundAt = Now.AddSeconds(-5),
+            Encrypted = true
+        });
+
+        await Dispatcher(quietSeconds: 120).RunOnceAsync(CancellationToken.None);
+
+        Assert.Single(_plane.Created);
+        Assert.Empty(_queue.Skipped);
+    }
+
+    [Fact]
     public async Task Burst_without_bug_wording_is_skipped_without_asking_odoo()
     {
         var conversation = Guid.NewGuid();

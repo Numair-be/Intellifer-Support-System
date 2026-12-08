@@ -33,7 +33,8 @@ public sealed class InboundIntake(
             CorrelationId = TextClip.ClipOrNull(message.CorrelationId, 64),
             ReceivedAt = message.ReceivedAt == default ? DateTimeOffset.UtcNow : message.ReceivedAt,
             // Only queue for Plane when it is set up, so nothing piles up while it is not.
-            FlaggedAsIssue = planeOptions.Value.IsConfigured && classifier.IsIssue(message.Subject, message.Body),
+            // Encrypted email is always a report: the keyword rule does not apply to it.
+            FlaggedAsIssue = planeOptions.Value.IsConfigured && (message.Encrypted || classifier.IsIssue(message.Subject, message.Body)),
             QueueForPlane = planeOptions.Value.IsConfigured
         };
 

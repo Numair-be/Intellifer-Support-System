@@ -171,6 +171,51 @@ public static partial class HubEndpoints
             }
         });
 
+        // Encrypted (S/MIME) emails: GET /api/emails/encrypted?take=50, or ?failed=true for the ones not decrypted.
+        api.MapGet("/emails/encrypted", async (
+            int? take,
+            bool? failed,
+            IInboundQuery query,
+            PlaneProjectResolver projects,
+            CancellationToken cancellationToken) =>
+        {
+            var emails = await query.ListEncryptedEmailsAsync(Clamp(take, 50, 200), failed == true, cancellationToken);
+            // Ticket numbers need the Plane project's identifier (SUPPORTTES-12); without Plane they are left out.
+            IReadOnlyList<PlaneProject> planeProjects;
+            try
+            {
+                planeProjects = emails.Any(email => email.PlaneSequenceId is not null)
+                    ? await projects.GetProjectsAsync(cancellationToken)
+                    : [];
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                planeProjects = [];
+            }
+
+            return Results.Ok(emails.Select(email =>
+            {
+                var identifier = planeProjects.FirstOrDefault(project => project.Id == email.PlaneProjectId)?.Identifier;
+                return new
+                {
+                    email.MessageId,
+                    email.ConversationId,
+                    email.ReceivedAt,
+                    email.Sender,
+                    email.Subject,
+                    email.Decrypted,
+                    email.DecryptionError,
+                    email.Preview,
+                    email.CustomerName,
+                    email.CustomerProject,
+                    planeState = email.PlaneState,
+                    planeNote = email.PlaneError,
+                    files = email.Files,
+                    ticket = email.PlaneSequenceId is { } sequence && identifier is not null ? $"{identifier}-{sequence}" : null
+                };
+            }));
+        });
+
         api.MapGet("/conversations", async (int? take, IInboundQuery query, CancellationToken cancellationToken) =>
             Results.Ok(await query.ListConversationsAsync(Clamp(take, 50, 100), cancellationToken)));
 

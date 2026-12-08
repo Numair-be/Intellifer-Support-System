@@ -13,6 +13,8 @@ public sealed class GmailInboundSync(
     IChannelHealthStore health,
     IOptions<GmailOptions> options,
     IOptions<PlaneOptions> planeOptions,
+    IEncryptedMailOutbox encryptedOutbox,
+    TimeProvider clock,
     ILogger<GmailInboundSync> logger)
 {
     // Inline images smaller than this are signature logos and icons, not screenshots.
@@ -130,12 +132,21 @@ public sealed class GmailInboundSync(
             if (!sender.Equals("unknown", StringComparison.Ordinal) && sender.Equals(owner, StringComparison.OrdinalIgnoreCase))
                 continue;
 
+            // Its files go to the API. Queued before the message is stored: if storing fails the mail is read again,
+            // and the queue ignores the repeat.
+            if (fetched.Encrypted && fetched.Decrypted is { Files.Count: > 0 } decrypted)
+                await encryptedOutbox.QueueAsync(fetched.Id, decrypted.Files, clock.GetUtcNow(), cancellationToken);
+
             var plain = fetched.BodyWasHtml ? EmailBodyCleaner.ToPlain(fetched.Body) : fetched.Body;
             var cleaned = EmailBodyCleaner.Clean(plain);
             if (string.IsNullOrWhiteSpace(cleaned))
                 cleaned = plain.Trim();
 
             var threadKey = string.IsNullOrWhiteSpace(fetched.ThreadId) ? fetched.Id : fetched.ThreadId;
+            // Gmail puts emails with the same subject in one thread. Each encrypted email is its own report, so it
+            // gets its own conversation (and ticket); replies still go to the Gmail thread before the '#'.
+            if (fetched.Encrypted)
+                threadKey = $"{threadKey}#{fetched.Id}";
             var images = await DownloadImagesAsync(fetched, cancellationToken);
             await intake.AcceptAsync(new InboundMessage
             {
@@ -151,6 +162,8 @@ public sealed class GmailInboundSync(
                 MediaSummary = fetched.AttachmentNames.Count == 0 ? null : string.Join(", ", fetched.AttachmentNames),
                 ReceivedAt = fetched.ReceivedAt,
                 CorrelationId = "gmail:" + fetched.Id,
+                Encrypted = fetched.Encrypted,
+                DecryptionError = fetched.DecryptionError,
                 Attachments = images
             }, cancellationToken);
 

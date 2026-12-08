@@ -19,6 +19,11 @@ public sealed class GmailOptions
 
     public int BootstrapMaxMessages { get; set; } = 50;
 
+    /// <summary>The support mailbox's certificate with its private key (.pfx), to read S/MIME encrypted email.</summary>
+    public string? SmimePfxPath { get; set; }
+
+    public string? SmimePfxPassword { get; set; }
+
     public string ProcessedLabel { get; set; } = "Support";
 
     public bool IsConfigured =>
