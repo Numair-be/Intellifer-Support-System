@@ -114,6 +114,7 @@ services:
       EncryptedMail__ApiKey: ${ENCRYPTED_MAIL_API_KEY:-}
       EncryptedMail__ApiKeyHeader: ${ENCRYPTED_MAIL_API_KEY_HEADER:-X-Api-Key}
       EncryptedMail__PlaneProject: ${ENCRYPTED_MAIL_PLANE_PROJECT:-IDP Crane}
+      EncryptedMail__TimeoutMinutes: ${ENCRYPTED_MAIL_API_TIMEOUT_MINUTES:-20}
       EncryptedMail__BodyFile: ${ENCRYPTED_MAIL_BODY_FILE:-verification}
       EncryptedMail__AttachFiles: ${ENCRYPTED_MAIL_ATTACH_FILES:-mtc.pdf}
       EncryptedMail__FileFields: ${ENCRYPTED_MAIL_API_FILES:-bom_file=bom,verification_result_file=verification,tc_extracted_file=tc_extracted}

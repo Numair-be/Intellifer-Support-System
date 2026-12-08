@@ -28,9 +28,9 @@ public sealed class EncryptedMailApiClient(IHttpClientFactory httpClients, IOpti
         if (!string.IsNullOrWhiteSpace(settings.ApiKey))
             request.Headers.TryAddWithoutValidation(settings.ApiKeyHeader, settings.ApiKey);
 
-        // Verifying the files can take a while.
+        // Verifying the files can take a while (ENCRYPTED_MAIL_API_TIMEOUT_MINUTES).
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromMinutes(5));
+        timeout.CancelAfter(TimeSpan.FromMinutes(Math.Clamp(settings.TimeoutMinutes, 1, 120)));
         var client = httpClients.CreateClient(HttpClientName);
         client.Timeout = Timeout.InfiniteTimeSpan;
         using var response = await client.SendAsync(request, timeout.Token);

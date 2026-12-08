@@ -28,8 +28,9 @@ public static class EncryptedMailCheck
 
     public static async Task<int> RunAsync(IServiceProvider services, string[] args)
     {
-        using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(10));
         var options = services.GetRequiredService<IOptions<EncryptedMailOptions>>().Value;
+        // Room for every upload of the run to wait its full time.
+        using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(10 + 5 * Math.Clamp(options.TimeoutMinutes, 1, 120)));
         if (args.Contains("--show-api"))
             return await ShowApiAsync(services, options, stop.Token);
 

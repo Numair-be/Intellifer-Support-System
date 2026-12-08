@@ -132,7 +132,7 @@ X-Api-Key: <ENCRYPTED_MAIL_API_KEY>   (header name from ENCRYPTED_MAIL_API_KEY_H
 
 `ENCRYPTED_MAIL_API_FILES` says which file goes in which field, by a word in the file name: `bom_file=bom,verification_result_file=verification,tc_extracted_file=tc_extracted` (the default). Every field needs exactly one file; otherwise the email is not sent and the reason is kept. Files no field asks for are left out.
 
-The API's status and response body are kept (up to 100,000 characters) on each file and shown by `GET /api/emails/encrypted`. A 2xx answer counts as done and the stored files are deleted. A 5xx, 408 or 429 answer, a timeout (5 minutes) or no answer is retried with backoff (1 minute, doubling, at most 2 hours apart, 10 tries). Any other answer (a 4xx) is kept as a refusal and not retried. Until `ENCRYPTED_MAIL_API_URL` is set, files wait in the `encrypted_mail_files` queue.
+The API's status and response body are kept (up to 100,000 characters) on each file and shown by `GET /api/emails/encrypted`. A 2xx answer counts as done and the stored files are deleted. A 5xx, 408 or 429 answer, a timeout (`ENCRYPTED_MAIL_API_TIMEOUT_MINUTES`, 20 minutes) or no answer is retried with backoff (1 minute, doubling, at most 2 hours apart, 10 tries). Any other answer (a 4xx) is kept as a refusal and not retried. Until `ENCRYPTED_MAIL_API_URL` is set, files wait in the `encrypted_mail_files` queue.
 
 **Check it by hand** (inside the running worker; changes nothing: no tickets, no database, no labels):
 

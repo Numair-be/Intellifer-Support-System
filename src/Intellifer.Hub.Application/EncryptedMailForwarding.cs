@@ -15,6 +15,9 @@ public sealed class EncryptedMailOptions
 
     public string ApiKeyHeader { get; set; } = "X-Api-Key";
 
+    /// <summary>How long to wait for the API's answer; verifying the files can take over 10 minutes.</summary>
+    public int TimeoutMinutes { get; set; } = 20;
+
     /// <summary>
     /// Which file goes in which form field: "field=word,field=word". A file goes in a field when its name contains the
     /// word (case ignored). All of an email's files are sent in one request.
