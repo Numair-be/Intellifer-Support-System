@@ -303,7 +303,7 @@ public sealed class PlaneIntakeDispatcherTests
 
         var created = Assert.Single(_plane.Created);
         Assert.Equal(IdpCrane.Id, created.ProjectId);
-        Assert.Contains("Verification result (HTTP 200)", created.Html);
+        Assert.Contains("Server response (HTTP 200)", created.Html);
         Assert.Contains("false_negatives", created.Html);
         var notice = Assert.Single(_queue.TeamNotifications);
         Assert.Equal(("IDP Crane", "IDP Crane"), (notice.ClientProject, notice.PlaneProject));

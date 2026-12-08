@@ -21,8 +21,11 @@ public sealed class EncryptedMailOptions
     /// </summary>
     public string FileFields { get; set; } = "bom_file=bom,verification_result_file=verification,tc_extracted_file=tc_extracted";
 
-    /// <summary>The files (named by their form field above) that are also attached to the intake, comma-separated.</summary>
-    public string AttachFields { get; set; } = "verification_result_file";
+    /// <summary>The file whose text becomes the intake's description (with the API's response): a word in its name.</summary>
+    public string BodyFile { get; set; } = "verification";
+
+    /// <summary>Files attached to the intake: words in their names, comma-separated.</summary>
+    public string AttachFiles { get; set; } = "mtc.pdf";
 
     /// <summary>The Plane project that gets an intake once the API accepts an encrypted email's files.</summary>
     public string PlaneProject { get; set; } = "IDP Crane";
@@ -113,23 +116,38 @@ public static class UploadFields
     }
 }
 
-/// <summary>The files to attach to the intake: those of the ENCRYPTED_MAIL_ATTACH_FIELDS fields, where exactly one file fits.</summary>
+/// <summary>Which decrypted files feed the intake: its description text and its attachments, picked by a word in the name.</summary>
 public static class IntakeFiles
 {
-    public static IReadOnlyList<MailFile> Pick(EncryptedMailOptions options, IReadOnlyList<MailFile> files)
-    {
-        var wanted = (options.AttachFields ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        var words = (options.FileFields ?? "")
+    /// <summary>The files for ENCRYPTED_MAIL_ATTACH_FILES; a word that fits no file, or several, attaches nothing.</summary>
+    public static IReadOnlyList<MailFile> Attachments(EncryptedMailOptions options, IReadOnlyList<MailFile> files) =>
+        (options.AttachFiles ?? "")
             .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-            .Select(rule => rule.Split('=', 2, StringSplitOptions.TrimEntries))
-            .Where(rule => rule.Length == 2 && wanted.Contains(rule[0], StringComparer.OrdinalIgnoreCase) && rule[1].Length > 0)
-            .Select(rule => rule[1]);
-        return words
-            .Select(word => files.Where(file => file.FileName.Contains(word, StringComparison.OrdinalIgnoreCase)).ToList())
-            .Where(matches => matches.Count == 1)
-            .Select(matches => matches[0])
+            .Select(word => One(word, files))
+            .OfType<MailFile>()
             .Distinct()
             .ToList();
+
+    /// <summary>The text of the ENCRYPTED_MAIL_BODY_FILE file, or null when no single file fits or it is not text.</summary>
+    public static string? Body(EncryptedMailOptions options, IReadOnlyList<MailFile> files)
+    {
+        if (string.IsNullOrWhiteSpace(options.BodyFile) || One(options.BodyFile.Trim(), files) is not { } file)
+            return null;
+        try
+        {
+            var text = new System.Text.UTF8Encoding(false, throwOnInvalidBytes: true).GetString(file.Data).TrimStart('\uFEFF');
+            return string.IsNullOrWhiteSpace(text) ? null : text;
+        }
+        catch (System.Text.DecoderFallbackException)
+        {
+            return null;
+        }
+    }
+
+    private static MailFile? One(string word, IReadOnlyList<MailFile> files)
+    {
+        var matches = files.Where(file => file.FileName.Contains(word, StringComparison.OrdinalIgnoreCase)).ToList();
+        return matches.Count == 1 ? matches[0] : null;
     }
 }
 

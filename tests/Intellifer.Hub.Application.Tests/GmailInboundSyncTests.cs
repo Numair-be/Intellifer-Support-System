@@ -128,7 +128,7 @@ public sealed class GmailInboundSyncTests
     }
 
     [Fact]
-    public async Task Encrypted_mail_attaches_its_verification_result_file_to_the_intake()
+    public async Task Encrypted_mail_uses_the_verification_text_as_body_and_attaches_the_pdf()
     {
         var mailbox = new FakeMailbox
         {
@@ -148,9 +148,11 @@ public sealed class GmailInboundSyncTests
 
         await Create(mailbox, new MemoryHistory(), intake, new MemoryHealth()).RunOnceAsync(CancellationToken.None);
 
-        var attached = Assert.Single(Assert.Single(intake.Messages).Attachments);
-        Assert.Equal(("verification.txt", "text/plain"), (attached.FileName, attached.ContentType));
-        Assert.Equal("result"u8.ToArray(), attached.Data);
+        var stored = Assert.Single(intake.Messages);
+        Assert.Equal("result", stored.Body);
+        var attached = Assert.Single(stored.Attachments);
+        Assert.Equal(("mtc.pdf", "application/pdf"), (attached.FileName, attached.ContentType));
+        Assert.Equal([1], attached.Data);
     }
 
     [Fact]

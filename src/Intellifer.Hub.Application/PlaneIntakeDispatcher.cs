@@ -196,7 +196,7 @@ public sealed class PlaneIntakeDispatcher(
                 throw new InvalidOperationException($"Intake is off in Plane project {project.Name} ({project.Identifier}).");
 
             var verified = burst
-                .Select(job => job with { Body = $"{job.Body}\n\nVerification result (HTTP {result.Status}):\n{Readable(result.Response)}" })
+                .Select(job => job with { Body = $"{job.Body}\n\nServer response (HTTP {result.Status}):\n{Readable(result.Response)}".Trim() })
                 .ToList();
             return await CreateIntakeAsync(verified, verified[0], project, client, first.CustomerName ?? first.Sender, settings, cancellationToken);
         }

@@ -166,11 +166,14 @@ public sealed class GmailInboundSync(
             if (fetched.Encrypted)
                 threadKey = $"{threadKey}#{fetched.Id}";
             var images = await DownloadImagesAsync(fetched, cancellationToken);
-            // Encrypted email: the verification result file also goes on the intake (ENCRYPTED_MAIL_ATTACH_FIELDS).
+            // Encrypted email: one file's text is the ticket's description (ENCRYPTED_MAIL_BODY_FILE) and other files
+            // go on the intake (ENCRYPTED_MAIL_ATTACH_FILES).
             if (fetched.Encrypted && fetched.Decrypted is { Files.Count: > 0 } files)
             {
+                if (IntakeFiles.Body(encryptedOptions.Value, files.Files) is { } text)
+                    cleaned = text.Trim();
                 var maxBytes = planeOptions.Value.AttachmentMaxBytes;
-                images = images.Concat(IntakeFiles.Pick(encryptedOptions.Value, files.Files)
+                images = images.Concat(IntakeFiles.Attachments(encryptedOptions.Value, files.Files)
                         .Where(file => !InboundAttachment.IsImage(file.ContentType))
                         .Select(file => file.Data.LongLength > maxBytes
                             ? new InboundAttachment(file.FileName, file.ContentType, file.Data.LongLength, SkipReason: TooLarge(file.Data.LongLength, maxBytes))
