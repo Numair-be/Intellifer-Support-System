@@ -8,52 +8,109 @@ public sealed class EncryptedMailOptions
 {
     public const string Section = "EncryptedMail";
 
+    /// <summary>The upload endpoint, query string included, e.g. http://192.168.1.13:8090/api/verify-false-negatives?format=json.</summary>
     public string? ApiUrl { get; set; }
 
     public string? ApiKey { get; set; }
 
     public string ApiKeyHeader { get; set; } = "X-Api-Key";
 
-    /// <summary>The multipart form field the file is sent in.</summary>
-    public string FileField { get; set; } = "file";
+    /// <summary>
+    /// Which file goes in which form field: "field=word,field=word". A file goes in a field when its name contains the
+    /// word (case ignored). All of an email's files are sent in one request.
+    /// </summary>
+    public string FileFields { get; set; } = "bom_file=bom,verification_result_file=verification,tc_extracted_file=tc_extracted";
+
+    /// <summary>The Plane project that gets an intake once the API accepts an encrypted email's files.</summary>
+    public string PlaneProject { get; set; } = "IDP Crane";
 
     public bool IsConfigured => Uri.TryCreate(ApiUrl, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https";
 }
 
-/// <summary>One file of a decrypted email, waiting to be uploaded. No content: it was already sent.</summary>
-public sealed record EncryptedFileJob(Guid Id, string GmailMessageId, string FileName, string ContentType, byte[]? Content, int Attempts);
+/// <summary>A stored file of a decrypted email. No content: it was already sent.</summary>
+public sealed record EncryptedFile(Guid Id, string FileName, string ContentType, byte[]? Content);
+
+/// <summary>A decrypted email whose files wait to be uploaded together.</summary>
+public sealed record EncryptedUploadJob(string GmailMessageId, IReadOnlyList<EncryptedFile> Files, int Attempts);
+
+/// <summary>A file and the form field it is sent in.</summary>
+public sealed record UploadPart(string Field, EncryptedFile File);
 
 /// <summary>What the API answered.</summary>
 public sealed record ApiAnswer(int Status, string Body)
 {
     public bool IsSuccess => Status is >= 200 and < 300;
 
-    /// <summary>Worth trying again later: the API is down or busy, not refusing the file.</summary>
+    /// <summary>Worth trying again later: the API is down or busy, not refusing the files.</summary>
     public bool IsTemporary => Status is >= 500 or 408 or 429;
 }
 
-/// <summary>The Postgres queue of files from decrypted email. One row per file.</summary>
+/// <summary>What became of an email's upload: Pending, Sent or Failed, with the API's answer.</summary>
+public sealed record EncryptedUploadResult(string State, int? Status, string? Response, string? Error)
+{
+    public bool IsSent => State == "Sent";
+
+    public bool IsFailed => State == "Failed";
+}
+
+/// <summary>The Postgres queue of files from decrypted email: one row per file, sent per email.</summary>
 public interface IEncryptedMailOutbox
 {
     /// <summary>Queues every file of the email; an email already queued is left as it is.</summary>
     Task QueueAsync(string gmailMessageId, IReadOnlyList<MailFile> files, DateTimeOffset now, CancellationToken cancellationToken);
 
-    Task<IReadOnlyList<EncryptedFileJob>> GetDueAsync(int take, DateTimeOffset now, CancellationToken cancellationToken);
+    /// <summary>The upload of this email's files, or null when it had none.</summary>
+    Task<EncryptedUploadResult?> GetResultAsync(string gmailMessageId, CancellationToken cancellationToken);
 
-    /// <summary>Keeps the API's answer and drops the stored file.</summary>
-    Task MarkSentAsync(Guid id, ApiAnswer answer, DateTimeOffset now, CancellationToken cancellationToken);
+    /// <summary>Emails with files waiting, each with all of its waiting files.</summary>
+    Task<IReadOnlyList<EncryptedUploadJob>> GetDueAsync(int take, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>Keeps the API's answer on every file of the email and drops the stored files.</summary>
+    Task MarkSentAsync(string gmailMessageId, ApiAnswer answer, DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>A failed try: retried at <paramref name="retryAt"/>, or given up when it is null.</summary>
-    Task MarkFailedAsync(Guid id, string error, ApiAnswer? answer, DateTimeOffset? retryAt, CancellationToken cancellationToken);
+    Task MarkFailedAsync(string gmailMessageId, string error, ApiAnswer? answer, DateTimeOffset? retryAt, CancellationToken cancellationToken);
 }
 
-/// <summary>Uploads one file. Returns whatever the API answered; throws only when it did not answer at all.</summary>
+/// <summary>Uploads an email's files in one request. Returns whatever the API answered; throws only when it did not answer.</summary>
 public interface IEncryptedMailApi
 {
-    Task<ApiAnswer> UploadAsync(EncryptedFileJob file, CancellationToken cancellationToken);
+    Task<ApiAnswer> UploadAsync(string gmailMessageId, IReadOnlyList<UploadPart> parts, CancellationToken cancellationToken);
 }
 
-/// <summary>Uploads queued files to the API and keeps its responses, retrying while the API is down.</summary>
+/// <summary>Puts each file in its form field, by name (ENCRYPTED_MAIL_API_FILES).</summary>
+public static class UploadFields
+{
+    public static (IReadOnlyList<UploadPart> Parts, string? Error) Match(string? spec, IReadOnlyList<EncryptedFile> files)
+    {
+        var rules = (spec ?? "")
+            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(rule => rule.Split('=', 2, StringSplitOptions.TrimEntries))
+            .Where(rule => rule.Length == 2 && rule[0].Length > 0 && rule[1].Length > 0)
+            .ToList();
+        if (rules.Count == 0)
+            return ([], "ENCRYPTED_MAIL_API_FILES is empty: set field=word pairs, e.g. bom_file=bom.");
+
+        var names = string.Join(", ", files.Select(file => file.FileName));
+        var parts = new List<UploadPart>();
+        foreach (var rule in rules)
+        {
+            var matches = files.Where(file => file.FileName.Contains(rule[1], StringComparison.OrdinalIgnoreCase)).ToList();
+            if (matches.Count != 1)
+                return ([], matches.Count == 0
+                    ? $"No file for {rule[0]}: no file name contains \"{rule[1]}\" (files: {names})."
+                    : $"Several files for {rule[0]} contain \"{rule[1]}\": {string.Join(", ", matches.Select(file => file.FileName))}.");
+            parts.Add(new UploadPart(rule[0], matches[0]));
+        }
+
+        var twice = parts.GroupBy(part => part.File.Id).FirstOrDefault(group => group.Count() > 1);
+        return twice is null
+            ? (parts, null)
+            : ([], $"{twice.First().File.FileName} matches several fields ({string.Join(", ", twice.Select(part => part.Field))}).");
+    }
+}
+
+/// <summary>Uploads each decrypted email's files to the API in one request and keeps its response.</summary>
 public sealed class EncryptedMailForwarder(
     IEncryptedMailOutbox outbox,
     IEncryptedMailApi api,
@@ -71,11 +128,20 @@ public sealed class EncryptedMailForwarder(
             return 0;
 
         var sent = 0;
-        foreach (var job in await outbox.GetDueAsync(10, clock.GetUtcNow(), cancellationToken))
+        foreach (var job in await outbox.GetDueAsync(5, clock.GetUtcNow(), cancellationToken))
         {
-            if (job.Content is null)
+            if (job.Files.Any(file => file.Content is null))
             {
-                await outbox.MarkFailedAsync(job.Id, "The file is no longer stored.", null, null, cancellationToken);
+                await outbox.MarkFailedAsync(job.GmailMessageId, "A file is no longer stored.", null, null, cancellationToken);
+                continue;
+            }
+
+            // Files that do not fit the fields will not fit on a retry either: kept as failed, with the reason.
+            var (parts, mismatch) = UploadFields.Match(options.Value.FileFields, job.Files);
+            if (mismatch is not null)
+            {
+                await outbox.MarkFailedAsync(job.GmailMessageId, mismatch, null, null, cancellationToken);
+                logger.LogWarning("Email {Email} was not uploaded: {Error}", job.GmailMessageId, mismatch);
                 continue;
             }
 
@@ -83,13 +149,13 @@ public sealed class EncryptedMailForwarder(
             string error;
             try
             {
-                answer = await api.UploadAsync(job, cancellationToken);
+                answer = await api.UploadAsync(job.GmailMessageId, parts, cancellationToken);
                 answer = answer with { Body = TextClip.Clip(answer.Body, MaxResponseLength) };
                 if (answer.IsSuccess)
                 {
-                    await outbox.MarkSentAsync(job.Id, answer, clock.GetUtcNow(), cancellationToken);
+                    await outbox.MarkSentAsync(job.GmailMessageId, answer, clock.GetUtcNow(), cancellationToken);
                     sent++;
-                    logger.LogInformation("Uploaded {File} of email {Email} ({Status})", job.FileName, job.GmailMessageId, answer.Status);
+                    logger.LogInformation("Uploaded {Count} file(s) of email {Email} ({Status})", parts.Count, job.GmailMessageId, answer.Status);
                     continue;
                 }
 
@@ -105,10 +171,10 @@ public sealed class EncryptedMailForwarder(
             DateTimeOffset? retryAt = answer is { IsTemporary: false } || attempts >= MaxAttempts
                 ? null
                 : clock.GetUtcNow() + TimeSpan.FromSeconds(Math.Min(60 * Math.Pow(2, attempts - 1), 7_200));
-            await outbox.MarkFailedAsync(job.Id, error, answer, retryAt, cancellationToken);
+            await outbox.MarkFailedAsync(job.GmailMessageId, error, answer, retryAt, cancellationToken);
             logger.LogWarning(
-                "Uploading {File} of email {Email} failed (attempt {Attempts}){Final}: {Error}",
-                job.FileName, job.GmailMessageId, attempts, retryAt is null ? ", giving up" : "", error);
+                "Uploading the files of email {Email} failed (attempt {Attempts}){Final}: {Error}",
+                job.GmailMessageId, attempts, retryAt is null ? ", giving up" : "", error);
         }
 
         return sent;

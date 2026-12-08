@@ -50,7 +50,9 @@ public sealed record PlaneJob(
     DateTimeOffset? ConversationLastInboundAt = null,
     bool PlaneClosed = false,
     DateTimeOffset? TicketLastMessageAt = null,
-    bool Encrypted = false);
+    bool Encrypted = false,
+    string? ExternalMessageId = null,
+    string? DecryptionError = null);
 
 /// <summary>The Postgres queue of messages waiting to be sent to Plane.</summary>
 public interface IPlaneQueue
@@ -75,4 +77,7 @@ public interface IPlaneQueue
 
     /// <summary>Takes the message (and its images) out of the queue without sending it, keeping the reason.</summary>
     Task MarkSkippedAsync(Guid messageId, string reason, CancellationToken cancellationToken);
+
+    /// <summary>Looks at the message again later, without counting a failed attempt.</summary>
+    Task DeferAsync(Guid messageId, DateTimeOffset until, CancellationToken cancellationToken);
 }

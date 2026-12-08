@@ -113,6 +113,16 @@ public sealed class GmailInboundSync(
         await IngestAsync(ids, ownerEmail, cancellationToken);
     }
 
+    /// <summary>
+    /// Reads these messages now, as if they had just arrived (the manual check's --process). Messages already
+    /// stored are left alone.
+    /// </summary>
+    public async Task ProcessAsync(IReadOnlyList<string> messageIds, CancellationToken cancellationToken)
+    {
+        var profile = await mailbox.GetProfileAsync(cancellationToken);
+        await IngestAsync(messageIds, profile.EmailAddress, cancellationToken);
+    }
+
     private async Task IngestAsync(
         IReadOnlyList<string> messageIds,
         string ownerEmail,
@@ -124,12 +134,19 @@ public sealed class GmailInboundSync(
             var fetched = await mailbox.GetMessageAsync(messageId, cancellationToken);
             if (fetched is null)
                 continue;
-            if (fetched.LabelIds.Contains("SENT") || fetched.LabelIds.Contains("DRAFT"))
+            if (fetched.LabelIds.Contains("DRAFT"))
+                continue;
+
+            // Mail the mailbox sent is skipped, so the hub never reads its own replies. Encrypted mail that arrived
+            // in the inbox is the exception (e.g. a system sending as the support address to itself): the hub never
+            // sends encrypted mail, so this cannot loop.
+            var encryptedArrival = fetched.Encrypted && fetched.LabelIds.Contains("INBOX");
+            if (fetched.LabelIds.Contains("SENT") && !encryptedArrival)
                 continue;
 
             var from = string.IsNullOrWhiteSpace(fetched.FromHeader) ? "unknown" : fetched.FromHeader;
             var sender = normalizer.Normalize(ChannelType.Email, from);
-            if (!sender.Equals("unknown", StringComparison.Ordinal) && sender.Equals(owner, StringComparison.OrdinalIgnoreCase))
+            if (!encryptedArrival && !sender.Equals("unknown", StringComparison.Ordinal) && sender.Equals(owner, StringComparison.OrdinalIgnoreCase))
                 continue;
 
             // Its files go to the API. Queued before the message is stored: if storing fails the mail is read again,

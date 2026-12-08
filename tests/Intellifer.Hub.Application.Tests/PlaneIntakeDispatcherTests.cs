@@ -14,8 +14,10 @@ public sealed class PlaneIntakeDispatcherTests
     private static readonly PlaneProject Closed = new(Guid.NewGuid(), "Crane", "CRANE", false);
 
     private readonly FakeQueue _queue = new();
-    private readonly FakePlane _plane = new([PlaneInf, LtValves, LtForm, Closed]);
+    private readonly FakePlane _plane = new([PlaneInf, LtValves, LtForm, Closed, IdpCrane]);
     private readonly FakeDirectory _customers = new() { Result = Contact("planeinf") };
+    private readonly FakeEncrypted _encrypted = new();
+    private static readonly PlaneProject IdpCrane = new(Guid.NewGuid(), "IDP Crane", "IDPCRANE", true);
 
     [Fact]
     public async Task Intake_goes_to_the_plane_project_named_like_the_odoo_project()
@@ -291,18 +293,82 @@ public sealed class PlaneIntakeDispatcherTests
     }
 
     [Fact]
-    public async Task Encrypted_email_opens_a_ticket_without_keywords_or_waiting()
+    public async Task Encrypted_email_opens_an_idp_crane_intake_once_the_api_accepts_its_files()
     {
-        _queue.Due.Add(Job(Guid.NewGuid(), "Daily report attached.", Now.AddSeconds(-5)) with
-        {
-            ConversationLastInboundAt = Now.AddSeconds(-5),
-            Encrypted = true
-        });
+        _customers.Result = null; // the sender need not be an Odoo client contact
+        _encrypted.Results["g-1"] = new EncryptedUploadResult("Sent", 200, "{\"false_negatives\":2}", null);
+        _queue.Due.Add(Encrypted("Daily relay package."));
 
-        await Dispatcher(quietSeconds: 120).RunOnceAsync(CancellationToken.None);
+        await Dispatcher(quietSeconds: 120, teamConnected: true).RunOnceAsync(CancellationToken.None);
 
-        Assert.Single(_plane.Created);
+        var created = Assert.Single(_plane.Created);
+        Assert.Equal(IdpCrane.Id, created.ProjectId);
+        Assert.Contains("Verification result (HTTP 200)", created.Html);
+        Assert.Contains("false_negatives", created.Html);
+        var notice = Assert.Single(_queue.TeamNotifications);
+        Assert.Equal(("IDP Crane", "IDP Crane"), (notice.ClientProject, notice.PlaneProject));
+        Assert.Equal(0, _customers.Lookups);
+    }
+
+    [Fact]
+    public async Task Encrypted_email_waits_for_the_api()
+    {
+        _encrypted.Results["g-1"] = new EncryptedUploadResult("Pending", null, null, null);
+        var job = Encrypted("x");
+        _queue.Due.Add(job);
+
+        await Dispatcher().RunOnceAsync(CancellationToken.None);
+
+        Assert.Empty(_plane.Created);
         Assert.Empty(_queue.Skipped);
+        Assert.Equal((job.MessageId, Now.AddMinutes(1)), Assert.Single(_queue.Deferred));
+    }
+
+    [Fact]
+    public async Task Encrypted_email_is_skipped_when_the_api_refuses_or_it_cannot_be_read()
+    {
+        _encrypted.Results["g-1"] = new EncryptedUploadResult("Failed", 422, "{\"detail\":\"bad file\"}", "The API answered 422.");
+        _queue.Due.Add(Encrypted("x"));
+        _queue.Due.Add(Encrypted("y", "g-2") with { DecryptionError = "wrong certificate" });
+        _queue.Due.Add(Encrypted("z", "g-3"));
+
+        await Dispatcher().RunOnceAsync(CancellationToken.None);
+
+        Assert.Empty(_plane.Created);
+        Assert.Collection(
+            _queue.Skipped,
+            skipped => Assert.Contains("did not accept the files (422)", skipped.Reason),
+            skipped => Assert.Contains("could not be decrypted: wrong certificate", skipped.Reason),
+            skipped => Assert.Contains("without files", skipped.Reason));
+    }
+
+    private PlaneJob Encrypted(string body, string gmailId = "g-1") =>
+        Job(Guid.NewGuid(), body, Now.AddSeconds(-5)) with
+        {
+            Channel = ChannelType.Email,
+            Sender = "alerts@crane.example",
+            ConversationLastInboundAt = Now.AddSeconds(-5),
+            Encrypted = true,
+            ExternalMessageId = gmailId
+        };
+
+    private sealed class FakeEncrypted : IEncryptedMailOutbox
+    {
+        public Dictionary<string, EncryptedUploadResult> Results { get; } = [];
+
+        public Task<EncryptedUploadResult?> GetResultAsync(string gmailMessageId, CancellationToken cancellationToken) =>
+            Task.FromResult(Results.GetValueOrDefault(gmailMessageId));
+
+        public Task QueueAsync(string gmailMessageId, IReadOnlyList<MailFile> files, DateTimeOffset now, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public Task<IReadOnlyList<EncryptedUploadJob>> GetDueAsync(int take, DateTimeOffset now, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<EncryptedUploadJob>>([]);
+
+        public Task MarkSentAsync(string gmailMessageId, ApiAnswer answer, DateTimeOffset now, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task MarkFailedAsync(string gmailMessageId, string error, ApiAnswer? answer, DateTimeOffset? retryAt, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
     }
 
     [Fact]
@@ -444,6 +510,8 @@ public sealed class PlaneIntakeDispatcherTests
             new PlaneProjectResolver(_plane, options, clock),
             new IssueClassifier(options),
             new FakeTeam(teamConnected),
+            _encrypted,
+            Microsoft.Extensions.Options.Options.Create(new EncryptedMailOptions()),
             options,
             Microsoft.Extensions.Options.Options.Create(new HubOptions()),
             clock,
@@ -487,6 +555,13 @@ public sealed class PlaneIntakeDispatcherTests
         public List<Guid> Sent { get; } = [];
         public List<(Guid MessageId, DateTimeOffset? RetryAt)> Failed { get; } = [];
         public List<(Guid MessageId, string Reason)> Skipped { get; } = [];
+        public List<(Guid MessageId, DateTimeOffset Until)> Deferred { get; } = [];
+
+        public Task DeferAsync(Guid messageId, DateTimeOffset until, CancellationToken cancellationToken)
+        {
+            Deferred.Add((messageId, until));
+            return Task.CompletedTask;
+        }
 
         public Task<IReadOnlyList<PlaneJob>> GetDueAsync(int take, DateTimeOffset now, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<PlaneJob>>(Due.Take(take).ToList());

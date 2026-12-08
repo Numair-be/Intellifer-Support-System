@@ -6,21 +6,46 @@ namespace Intellifer.Hub.Application.Tests;
 public sealed class EncryptedMailForwarderTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 8, 5, 0, 0, TimeSpan.Zero);
+    private const string Fields = "bom_file=bom,verification_result_file=verification,tc_extracted_file=tc_extracted";
     private readonly Outbox _outbox = new();
     private readonly Api _api = new();
 
     [Fact]
-    public async Task File_is_uploaded_and_the_response_kept()
+    public async Task All_files_of_an_email_go_in_one_request_each_in_its_field()
     {
-        var job = File();
-        _outbox.Due.Add(job);
-        _api.Answers.Enqueue(new ApiAnswer(200, "{\"status\":\"processed\"}"));
+        _outbox.Due.Add(Email());
+        _api.Answers.Enqueue(new ApiAnswer(200, "{\"false_negatives\":[]}"));
 
         Assert.Equal(1, await Forwarder().RunOnceAsync(CancellationToken.None));
 
-        Assert.Same(job, Assert.Single(_api.Uploaded));
-        var (id, answer) = Assert.Single(_outbox.Sent);
-        Assert.Equal((job.Id, 200, "{\"status\":\"processed\"}"), (id, answer.Status, answer.Body));
+        var (email, parts) = Assert.Single(_api.Uploads);
+        Assert.Equal("gmail-1", email);
+        Assert.Equal(
+            ["bom_file=Crane_BOM_14800.xlsx", "verification_result_file=Verification_Result.xlsx", "tc_extracted_file=TC_Extracted_14800.csv"],
+            parts.Select(part => $"{part.Field}={part.File.FileName}"));
+        var (sentEmail, answer) = Assert.Single(_outbox.Sent);
+        Assert.Equal(("gmail-1", 200, "{\"false_negatives\":[]}"), (sentEmail, answer.Status, answer.Body));
+    }
+
+    [Fact]
+    public async Task Missing_file_for_a_field_is_not_sent_and_says_why()
+    {
+        _outbox.Due.Add(Email() with { Files = Email().Files.Take(2).ToList() });
+
+        await Forwarder().RunOnceAsync(CancellationToken.None);
+
+        Assert.Empty(_api.Uploads);
+        var failure = Assert.Single(_outbox.Failed);
+        Assert.Null(failure.RetryAt);
+        Assert.Contains("No file for tc_extracted_file", failure.Error);
+    }
+
+    [Fact]
+    public void A_file_matching_two_fields_or_a_field_matching_two_files_is_refused()
+    {
+        var files = new[] { File("bom_verification.xlsx"), File("tc_extracted.csv") };
+        Assert.Contains("matches several fields", UploadFields.Match("bom_file=bom,verification_result_file=verification", files).Error);
+        Assert.Contains("Several files", UploadFields.Match("bom_file=.", [File("a.xlsx"), File("b.xlsx")]).Error);
     }
 
     [Theory]
@@ -29,7 +54,7 @@ public sealed class EncryptedMailForwarderTests
     [InlineData(429)]
     public async Task Outage_or_busy_api_is_retried(int status)
     {
-        _outbox.Due.Add(File());
+        _outbox.Due.Add(Email());
         _api.Answers.Enqueue(new ApiAnswer(status, "try later"));
 
         await Forwarder().RunOnceAsync(CancellationToken.None);
@@ -40,24 +65,24 @@ public sealed class EncryptedMailForwarderTests
     }
 
     [Fact]
-    public async Task Refused_file_keeps_the_response_and_is_not_retried()
+    public async Task Refusal_keeps_the_response_and_is_not_retried()
     {
-        _outbox.Due.Add(File());
-        _api.Answers.Enqueue(new ApiAnswer(400, "{\"error\":\"unsupported file\"}"));
+        _outbox.Due.Add(Email());
+        _api.Answers.Enqueue(new ApiAnswer(422, "{\"detail\":\"bad file\"}"));
 
         await Forwarder().RunOnceAsync(CancellationToken.None);
 
         var failure = Assert.Single(_outbox.Failed);
         Assert.Null(failure.RetryAt);
-        Assert.Equal((400, "{\"error\":\"unsupported file\"}"), (failure.Answer!.Status, failure.Answer.Body));
+        Assert.Equal((422, "{\"detail\":\"bad file\"}"), (failure.Answer!.Status, failure.Answer.Body));
     }
 
     [Fact]
     public async Task No_answer_is_retried_until_the_last_attempt()
     {
         _api.Failure = new HttpRequestException("Connection refused");
-        _outbox.Due.Add(File());
-        _outbox.Due.Add(File(attempts: EncryptedMailForwarder.MaxAttempts - 1));
+        _outbox.Due.Add(Email());
+        _outbox.Due.Add(Email("gmail-2") with { Attempts = EncryptedMailForwarder.MaxAttempts - 1 });
 
         await Forwarder().RunOnceAsync(CancellationToken.None);
 
@@ -68,21 +93,25 @@ public sealed class EncryptedMailForwarderTests
     [Fact]
     public async Task Without_an_api_address_files_wait()
     {
-        _outbox.Due.Add(File());
+        _outbox.Due.Add(Email());
 
         Assert.Equal(0, await Forwarder(url: "").RunOnceAsync(CancellationToken.None));
 
-        Assert.Empty(_api.Uploaded);
+        Assert.Empty(_api.Uploads);
         Assert.Empty(_outbox.Failed);
     }
 
-    private static EncryptedFileJob File(int attempts = 0) =>
-        new(Guid.NewGuid(), "gmail-1", "report.xml", "text/xml", "<x/>"u8.ToArray(), attempts);
+    private static EncryptedFile File(string name) => new(Guid.NewGuid(), name, "application/octet-stream", [1]);
 
-    private EncryptedMailForwarder Forwarder(string url = "https://api.example.com/upload") => new(
+    private static EncryptedUploadJob Email(string id = "gmail-1") => new(
+        id,
+        [File("Crane_BOM_14800.xlsx"), File("Verification_Result.xlsx"), File("TC_Extracted_14800.csv")],
+        0);
+
+    private EncryptedMailForwarder Forwarder(string url = "http://192.168.1.13:8090/api/verify-false-negatives?format=json") => new(
         _outbox,
         _api,
-        Microsoft.Extensions.Options.Options.Create(new EncryptedMailOptions { ApiUrl = url }),
+        Microsoft.Extensions.Options.Options.Create(new EncryptedMailOptions { ApiUrl = url, FileFields = Fields }),
         new FixedClock(),
         NullLogger<EncryptedMailForwarder>.Instance);
 
@@ -95,38 +124,41 @@ public sealed class EncryptedMailForwarderTests
     {
         public Exception? Failure { get; set; }
         public Queue<ApiAnswer> Answers { get; } = [];
-        public List<EncryptedFileJob> Uploaded { get; } = [];
+        public List<(string Email, IReadOnlyList<UploadPart> Parts)> Uploads { get; } = [];
 
-        public Task<ApiAnswer> UploadAsync(EncryptedFileJob file, CancellationToken cancellationToken)
+        public Task<ApiAnswer> UploadAsync(string gmailMessageId, IReadOnlyList<UploadPart> parts, CancellationToken cancellationToken)
         {
             if (Failure is not null)
                 return Task.FromException<ApiAnswer>(Failure);
-            Uploaded.Add(file);
+            Uploads.Add((gmailMessageId, parts));
             return Task.FromResult(Answers.Dequeue());
         }
     }
 
     private sealed class Outbox : IEncryptedMailOutbox
     {
-        public List<EncryptedFileJob> Due { get; } = [];
-        public List<(Guid, ApiAnswer)> Sent { get; } = [];
-        public List<(Guid Id, string Error, ApiAnswer? Answer, DateTimeOffset? RetryAt)> Failed { get; } = [];
+        public List<EncryptedUploadJob> Due { get; } = [];
+        public List<(string Email, ApiAnswer Answer)> Sent { get; } = [];
+        public List<(string Email, string Error, ApiAnswer? Answer, DateTimeOffset? RetryAt)> Failed { get; } = [];
+
+        public Task<EncryptedUploadResult?> GetResultAsync(string gmailMessageId, CancellationToken cancellationToken) =>
+            Task.FromResult<EncryptedUploadResult?>(null);
 
         public Task QueueAsync(string gmailMessageId, IReadOnlyList<MailFile> files, DateTimeOffset now, CancellationToken cancellationToken) =>
             Task.CompletedTask;
 
-        public Task<IReadOnlyList<EncryptedFileJob>> GetDueAsync(int take, DateTimeOffset now, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<EncryptedFileJob>>(Due.ToList());
+        public Task<IReadOnlyList<EncryptedUploadJob>> GetDueAsync(int take, DateTimeOffset now, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<EncryptedUploadJob>>(Due.ToList());
 
-        public Task MarkSentAsync(Guid id, ApiAnswer answer, DateTimeOffset now, CancellationToken cancellationToken)
+        public Task MarkSentAsync(string gmailMessageId, ApiAnswer answer, DateTimeOffset now, CancellationToken cancellationToken)
         {
-            Sent.Add((id, answer));
+            Sent.Add((gmailMessageId, answer));
             return Task.CompletedTask;
         }
 
-        public Task MarkFailedAsync(Guid id, string error, ApiAnswer? answer, DateTimeOffset? retryAt, CancellationToken cancellationToken)
+        public Task MarkFailedAsync(string gmailMessageId, string error, ApiAnswer? answer, DateTimeOffset? retryAt, CancellationToken cancellationToken)
         {
-            Failed.Add((id, error, answer, retryAt));
+            Failed.Add((gmailMessageId, error, answer, retryAt));
             return Task.CompletedTask;
         }
     }

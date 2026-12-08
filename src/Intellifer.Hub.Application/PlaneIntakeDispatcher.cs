@@ -19,6 +19,8 @@ public sealed class PlaneIntakeDispatcher(
     PlaneProjectResolver projects,
     IssueClassifier classifier,
     IProjectTeamDirectory team,
+    IEncryptedMailOutbox encryptedOutbox,
+    IOptions<EncryptedMailOptions> encryptedOptions,
     IOptions<PlaneOptions> options,
     IOptions<HubOptions> hubOptions,
     TimeProvider clock,
@@ -92,19 +94,21 @@ public sealed class PlaneIntakeDispatcher(
     /// </summary>
     private async Task<int> OpenTicketAsync(List<PlaneJob> burst, PlaneOptions settings, CancellationToken cancellationToken)
     {
+        // Encrypted email has its own rules: see OpenEncryptedTicketAsync.
+        if (burst.Any(job => job.Encrypted))
+            return await OpenEncryptedTicketAsync(burst, settings, cancellationToken);
+
         var first = burst[0];
-        // Encrypted email skips the usual rules: no waiting for the conversation to go quiet, no keyword check.
-        var encrypted = burst.Any(job => job.Encrypted);
         var quiet = TimeSpan.FromSeconds(Math.Clamp(
             first.Channel == ChannelType.WhatsApp ? settings.WhatsAppQuietSeconds : settings.EmailQuietSeconds, 0, 3_600));
         var lastMessageAt = first.ConversationLastInboundAt ?? burst.Max(job => job.ReceivedAt);
-        if (!encrypted && clock.GetUtcNow() - lastMessageAt < quiet)
+        if (clock.GetUtcNow() - lastMessageAt < quiet)
             return 0; // still writing; look again on a later run
 
         try
         {
             // Judged as one text, so "it's not" + "working" across two messages still counts.
-            if (!encrypted && !classifier.IsIssue(
+            if (!classifier.IsIssue(
                     string.Join('\n', burst.Select(job => job.Subject).Distinct()),
                     string.Join('\n', burst.Select(job => job.Body))))
             {
@@ -127,38 +131,14 @@ public sealed class PlaneIntakeDispatcher(
                 .ToList();
             // Title from the message that describes the problem, not from a "hi" before it.
             var headline = verified.FirstOrDefault(job => classifier.IsIssue(job.Subject, job.Body)) ?? verified[0];
-            var created = await plane.CreateIntakeAsync(project.Id, Title(headline), Description(verified, hubOptions.Value.TimeZone), cancellationToken);
-            var acknowledgement = settings.AcknowledgeIntake ? Acknowledgement(headline, project, created, settings) : null;
-            // Recorded only while the team lookup is connected, so connecting it later does not notify old tickets.
-            var teamNotification = settings.NotifyTeam && team.IsConfigured && check.ClientProject is { } clientProject
-                ? new TeamNotificationDraft(
-                    first.ConversationId,
-                    clientProject.Name,
-                    clientProject.Code,
-                    project.Name,
-                    project.Id,
-                    ReplyComposer.TicketNumber(project.Identifier, created.SequenceId) is { Length: > 0 } number ? number : "(new item)",
-                    TextClip.Clip(TicketSummary(headline), 160),
-                    match.CompanyName is null ? match.Name : $"{match.Name} ({match.CompanyName})",
-                    CustomerKey.TryCreate(first.Channel, first.Sender, out var key) ? key.Value : "")
-                : null;
-            await queue.MarkIntakeCreatedAsync(
-                verified.Select(job => job.MessageId).ToList(),
-                first.ConversationId,
-                project.Id,
-                created,
-                clock.GetUtcNow(),
-                acknowledgement,
-                teamNotification,
+            return await CreateIntakeAsync(
+                verified,
+                headline,
+                project,
+                check.ClientProject,
+                match.CompanyName is null ? match.Name : $"{match.Name} ({match.CompanyName})",
+                settings,
                 cancellationToken);
-            logger.LogInformation(
-                "Opened Plane intake {Identifier}-{SequenceId} from {Count} {Channel} message(s) in conversation {ConversationId}",
-                project.Identifier,
-                created.SequenceId,
-                verified.Count,
-                first.Channel,
-                first.ConversationId);
-            return verified.Count;
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
@@ -166,6 +146,127 @@ public sealed class PlaneIntakeDispatcher(
             await RecordFailureAsync(first, exception, settings, cancellationToken);
             return 0;
         }
+    }
+
+    /// <summary>
+    /// An encrypted email skips the usual rules (no keywords, no quiet wait, no Odoo project of the sender). Its files
+    /// go to the verification API first (EncryptedMailForwarder); only when the API accepts them does it become an
+    /// intake, always in ENCRYPTED_MAIL_PLANE_PROJECT (IDP Crane), with the API's answer in the description.
+    /// </summary>
+    private async Task<int> OpenEncryptedTicketAsync(List<PlaneJob> burst, PlaneOptions settings, CancellationToken cancellationToken)
+    {
+        var first = burst[0];
+        try
+        {
+            if (first.DecryptionError is { } decryption)
+            {
+                await SkipAllAsync(burst, TextClip.Clip($"Encrypted email that could not be decrypted: {decryption}", 1_000), cancellationToken);
+                return 0;
+            }
+
+            var result = first.ExternalMessageId is null ? null : await encryptedOutbox.GetResultAsync(first.ExternalMessageId, cancellationToken);
+            if (result is null)
+            {
+                await SkipAllAsync(burst, "Encrypted email without files, so there was nothing to verify.", cancellationToken);
+                return 0;
+            }
+
+            if (result.IsFailed)
+            {
+                await SkipAllAsync(
+                    burst,
+                    TextClip.Clip($"The verification API did not accept the files ({result.Status?.ToString() ?? "no answer"}): {result.Error} {result.Response}".Trim(), 1_000),
+                    cancellationToken);
+                return 0;
+            }
+
+            if (!result.IsSent)
+            {
+                // Still waiting for the API (or ENCRYPTED_MAIL_API_URL is not set yet): look again in a minute.
+                foreach (var job in burst)
+                    await queue.DeferAsync(job.MessageId, clock.GetUtcNow().AddMinutes(1), cancellationToken);
+                return 0;
+            }
+
+            var name = encryptedOptions.Value.PlaneProject;
+            var client = new ClientProject(name);
+            var project = (await projects.ResolveAsync([client], cancellationToken))?.Plane
+                ?? throw new InvalidOperationException($"No Plane project named {name} (ENCRYPTED_MAIL_PLANE_PROJECT).");
+            if (!project.IntakeEnabled)
+                throw new InvalidOperationException($"Intake is off in Plane project {project.Name} ({project.Identifier}).");
+
+            var verified = burst
+                .Select(job => job with { Body = $"{job.Body}\n\nVerification result (HTTP {result.Status}):\n{Readable(result.Response)}" })
+                .ToList();
+            return await CreateIntakeAsync(verified, verified[0], project, client, first.CustomerName ?? first.Sender, settings, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            await RecordFailureAsync(first, exception, settings, cancellationToken);
+            return 0;
+        }
+    }
+
+    /// <summary>Opens the intake, then records it with the customer's acknowledgement and the team notification.</summary>
+    private async Task<int> CreateIntakeAsync(
+        List<PlaneJob> verified,
+        PlaneJob headline,
+        PlaneProject project,
+        ClientProject? clientProject,
+        string customer,
+        PlaneOptions settings,
+        CancellationToken cancellationToken)
+    {
+        var first = verified[0];
+        var created = await plane.CreateIntakeAsync(project.Id, Title(headline), Description(verified, hubOptions.Value.TimeZone), cancellationToken);
+        var acknowledgement = settings.AcknowledgeIntake ? Acknowledgement(headline, project, created, settings) : null;
+        // Recorded only while the team lookup is connected, so connecting it later does not notify old tickets.
+        var teamNotification = settings.NotifyTeam && team.IsConfigured && clientProject is not null
+            ? new TeamNotificationDraft(
+                first.ConversationId,
+                clientProject.Name,
+                clientProject.Code,
+                project.Name,
+                project.Id,
+                ReplyComposer.TicketNumber(project.Identifier, created.SequenceId) is { Length: > 0 } number ? number : "(new item)",
+                TextClip.Clip(TicketSummary(headline), 160),
+                customer,
+                CustomerKey.TryCreate(first.Channel, first.Sender, out var key) ? key.Value : "")
+            : null;
+        await queue.MarkIntakeCreatedAsync(
+            verified.Select(job => job.MessageId).ToList(),
+            first.ConversationId,
+            project.Id,
+            created,
+            clock.GetUtcNow(),
+            acknowledgement,
+            teamNotification,
+            cancellationToken);
+        logger.LogInformation(
+            "Opened Plane intake {Identifier}-{SequenceId} from {Count} {Channel} message(s) in conversation {ConversationId}",
+            project.Identifier,
+            created.SequenceId,
+            verified.Count,
+            first.Channel,
+            first.ConversationId);
+        return verified.Count;
+    }
+
+    /// <summary>The API's answer for the ticket: JSON indented, anything else as it came; at most 20,000 characters.</summary>
+    private static string Readable(string? response)
+    {
+        if (string.IsNullOrWhiteSpace(response))
+            return "(empty response)";
+        try
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(response);
+            response = System.Text.Json.JsonSerializer.Serialize(json.RootElement, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+        }
+        catch (System.Text.Json.JsonException)
+        {
+        }
+
+        return TextClip.Clip(response, 20_000);
     }
 
     private async Task SkipAllAsync(List<PlaneJob> burst, string reason, CancellationToken cancellationToken)

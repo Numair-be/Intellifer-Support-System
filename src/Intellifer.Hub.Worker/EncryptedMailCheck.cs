@@ -7,11 +7,15 @@ using Microsoft.Extensions.Options;
 namespace Intellifer.Hub.Worker;
 
 /// <summary>
-/// A manual check run inside the worker container. Changes nothing in the hub: no database, no tickets, no labels.
+/// A manual check run inside the worker container. Changes nothing in the hub (no database, no tickets, no labels),
+/// except with --process.
 ///
 ///   dotnet Intellifer.Hub.Worker.dll --check-encrypted [--query "gmail search"] [--no-upload]
 ///       finds encrypted emails in the mailbox, decrypts them and uploads their files to ENCRYPTED_MAIL_API_URL,
 ///       showing each step and the API's answer
+///   dotnet Intellifer.Hub.Worker.dll --check-encrypted --query "..." --process
+///       hands the emails found to the hub as if they had just arrived: the real flow (API upload, IDP Crane intake,
+///       team notification), for mail that arrived before the hub could read it
 ///   dotnet Intellifer.Hub.Worker.dll --check-encrypted --show-api
 ///       lists the API's upload endpoints from its OpenAPI description
 /// </summary>
@@ -35,7 +39,10 @@ public static class EncryptedMailCheck
         }
 
         var query = Value(args, "--query") ?? DefaultQuery;
-        var upload = !args.Contains("--no-upload");
+        var process = args.Contains("--process");
+        // With --process the hub's own worker uploads the files; uploading here too would send them twice.
+        var upload = !args.Contains("--no-upload") && !process;
+        var ready = new List<string>();
         var ids = await gmail.SearchMessageIdsAsync(query, 5, stop.Token);
         Console.WriteLine($"Gmail search \"{query}\": {ids.Count} email(s), newest first (at most 5).");
         if (upload && !options.IsConfigured)
@@ -62,28 +69,48 @@ public static class EncryptedMailCheck
             }
 
             var content = mail.Decrypted!;
+            ready.Add(mail.Id);
             Console.WriteLine("   decrypted OK");
             Console.WriteLine($"   text: {Preview(content.Text ?? content.Html)}");
             Console.WriteLine($"   files: {(content.Files.Count == 0 ? "none" : string.Join(", ", content.Files.Select(file => $"{file.FileName} ({file.ContentType}, {file.Data.Length:N0} bytes)")))}");
             if (!upload || !options.IsConfigured)
                 continue;
 
-            var api = services.GetRequiredService<IEncryptedMailApi>();
-            foreach (var file in content.Files)
+            var stored = content.Files.Select(file => new EncryptedFile(Guid.NewGuid(), file.FileName, file.ContentType, file.Data)).ToList();
+            var (parts, mismatch) = UploadFields.Match(options.FileFields, stored);
+            if (mismatch is not null)
             {
-                try
-                {
-                    var answer = await api.UploadAsync(
-                        new EncryptedFileJob(Guid.NewGuid(), mail.Id, file.FileName, file.ContentType, file.Data, 0),
-                        stop.Token);
-                    Console.WriteLine($"   upload {file.FileName} -> {options.ApiUrl}: {answer.Status} {(answer.IsSuccess ? "OK" : "NOT ACCEPTED")}");
-                    Console.WriteLine($"   response: {TextClip.Clip(answer.Body, 3_000)}");
-                }
-                catch (Exception exception)
-                {
-                    Console.WriteLine($"   upload {file.FileName} -> {options.ApiUrl}: NO ANSWER ({exception.Message})");
-                }
+                Console.WriteLine($"   NOT UPLOADED: {mismatch}");
+                Console.WriteLine("   Set ENCRYPTED_MAIL_API_FILES (field=word in the file name, comma-separated) to match these files.");
+                continue;
             }
+
+            Console.WriteLine($"   fields: {string.Join(", ", parts.Select(part => $"{part.Field} = {part.File.FileName}"))}");
+            try
+            {
+                var answer = await services.GetRequiredService<IEncryptedMailApi>().UploadAsync(mail.Id, parts, stop.Token);
+                Console.WriteLine($"   upload -> {options.ApiUrl}: {answer.Status} {(answer.IsSuccess ? "OK" : "NOT ACCEPTED")}");
+                Console.WriteLine($"   response: {TextClip.Clip(answer.Body, 5_000)}");
+            }
+            catch (Exception exception)
+            {
+                Console.WriteLine($"   upload -> {options.ApiUrl}: NO ANSWER ({exception.Message})");
+            }
+        }
+
+        if (process)
+        {
+            Console.WriteLine();
+            if (ready.Count == 0)
+            {
+                Console.WriteLine("Nothing to process: no email above was decrypted.");
+                return 1;
+            }
+
+            await using var scope = services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<GmailInboundSync>().ProcessAsync(ready, stop.Token);
+            Console.WriteLine($"Handed {ready.Count} email(s) to the hub. The worker now uploads the files and, once the API accepts them,");
+            Console.WriteLine("creates the intake and tells the team. Follow it with GET /api/emails/encrypted.");
         }
 
         return 0;

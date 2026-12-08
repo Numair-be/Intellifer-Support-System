@@ -126,9 +126,36 @@ public sealed class GmailInboundSyncTests
         Assert.Equal("t-2", intake.Messages.Single(message => message.ExternalMessageId == "plain").ThreadKey);
     }
 
+    [Fact]
+    public async Task Encrypted_mail_the_mailbox_sent_to_itself_is_read_but_its_other_sent_mail_is_not()
+    {
+        var mailbox = new FakeMailbox
+        {
+            Profile = new GmailProfile("support@example.com", "100"),
+            RecentIds = ["self-encrypted", "sent-encrypted", "self-plain"],
+            History = new GmailHistoryPage("150", [])
+        };
+        var decrypted = new DecryptedContent(null, "relay package", null, [new MailFile("bom.csv", "text/csv", [1])]);
+        mailbox.Messages["self-encrypted"] = Message("self-encrypted", "t-1", "CRANE <support@example.com>", "CRANE relay package 14800", "relay package", ["INBOX", "SENT"])
+            with { Encrypted = true, Decrypted = decrypted };
+        mailbox.Messages["sent-encrypted"] = Message("sent-encrypted", "t-2", "support@example.com", "To a client", "x", ["SENT"])
+            with { Encrypted = true, Decrypted = decrypted };
+        mailbox.Messages["self-plain"] = Message("self-plain", "t-3", "support@example.com", "Note to self", "x", ["INBOX", "SENT"]);
+        var intake = new MemoryIntake();
+        var outbox = new MemoryOutbox();
+
+        await Create(mailbox, new MemoryHistory(), intake, new MemoryHealth(), outbox).RunOnceAsync(CancellationToken.None);
+
+        Assert.Equal("self-encrypted", Assert.Single(intake.Messages).ExternalMessageId);
+        Assert.Equal("self-encrypted", Assert.Single(outbox.Queued).GmailId);
+    }
+
     private sealed class MemoryOutbox : IEncryptedMailOutbox
     {
         public List<(string GmailId, IReadOnlyList<MailFile> Files)> Queued { get; } = [];
+
+        public Task<EncryptedUploadResult?> GetResultAsync(string gmailMessageId, CancellationToken cancellationToken) =>
+            Task.FromResult<EncryptedUploadResult?>(null);
 
         public Task QueueAsync(string gmailMessageId, IReadOnlyList<MailFile> files, DateTimeOffset now, CancellationToken cancellationToken)
         {
@@ -137,12 +164,12 @@ public sealed class GmailInboundSyncTests
             return Task.CompletedTask;
         }
 
-        public Task<IReadOnlyList<EncryptedFileJob>> GetDueAsync(int take, DateTimeOffset now, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<EncryptedFileJob>>([]);
+        public Task<IReadOnlyList<EncryptedUploadJob>> GetDueAsync(int take, DateTimeOffset now, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<EncryptedUploadJob>>([]);
 
-        public Task MarkSentAsync(Guid id, ApiAnswer answer, DateTimeOffset now, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task MarkSentAsync(string gmailMessageId, ApiAnswer answer, DateTimeOffset now, CancellationToken cancellationToken) => Task.CompletedTask;
 
-        public Task MarkFailedAsync(Guid id, string error, ApiAnswer? answer, DateTimeOffset? retryAt, CancellationToken cancellationToken) =>
+        public Task MarkFailedAsync(string gmailMessageId, string error, ApiAnswer? answer, DateTimeOffset? retryAt, CancellationToken cancellationToken) =>
             Task.CompletedTask;
     }
 

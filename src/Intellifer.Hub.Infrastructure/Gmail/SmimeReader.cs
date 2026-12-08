@@ -276,12 +276,12 @@ public sealed partial class SmimeReader(IOptions<GmailOptions> options, ILogger<
                         System.Security.Cryptography.X509Certificates.X509KeyStorageFlags.Exportable
                         | System.Security.Cryptography.X509Certificates.X509KeyStorageFlags.EphemeralKeySet);
                     if (!certificate.HasPrivateKey)
-                        throw first;
+                        throw new InvalidOperationException("no private key");
                     context.Import(certificate);
                 }
-                catch (Exception) when (first is not null)
+                catch (Exception)
                 {
-                    throw first;
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(first);
                 }
             }
         }

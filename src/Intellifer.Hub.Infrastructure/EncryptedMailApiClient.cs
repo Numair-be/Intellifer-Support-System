@@ -4,30 +4,36 @@ using Microsoft.Extensions.Options;
 
 namespace Intellifer.Hub.Infrastructure;
 
-/// <summary>Uploads one decrypted file to ENCRYPTED_MAIL_API_URL as multipart/form-data and returns the answer.</summary>
+/// <summary>Uploads an email's decrypted files to ENCRYPTED_MAIL_API_URL as one multipart/form-data request.</summary>
 public sealed class EncryptedMailApiClient(IHttpClientFactory httpClients, IOptions<EncryptedMailOptions> options) : IEncryptedMailApi
 {
     public const string HttpClientName = "encrypted-mail-api";
 
-    public async Task<ApiAnswer> UploadAsync(EncryptedFileJob file, CancellationToken cancellationToken)
+    public async Task<ApiAnswer> UploadAsync(string gmailMessageId, IReadOnlyList<UploadPart> parts, CancellationToken cancellationToken)
     {
         var settings = options.Value;
-        var content = new ByteArrayContent(file.Content ?? []);
-        content.Headers.ContentType = MediaTypeHeaderValue.TryParse(file.ContentType, out var type)
-            ? type
-            : new MediaTypeHeaderValue("application/octet-stream");
-        using var form = new MultipartFormDataContent { { content, settings.FileField, file.FileName } };
+        using var form = new MultipartFormDataContent();
+        foreach (var part in parts)
+        {
+            var content = new ByteArrayContent(part.File.Content ?? []);
+            content.Headers.ContentType = MediaTypeHeaderValue.TryParse(part.File.ContentType, out var type)
+                ? type
+                : new MediaTypeHeaderValue("application/octet-stream");
+            form.Add(content, part.Field, part.File.FileName);
+        }
 
         using var request = new HttpRequestMessage(HttpMethod.Post, settings.ApiUrl) { Content = form };
-        // The same id on every retry of this file, so the API can ignore a repeat.
-        request.Headers.Add("X-Hub-Delivery", file.Id.ToString());
-        request.Headers.TryAddWithoutValidation("X-Hub-Email-Id", file.GmailMessageId);
+        // The same id on every retry of this email, so the API can ignore a repeat.
+        request.Headers.TryAddWithoutValidation("X-Hub-Email-Id", gmailMessageId);
         if (!string.IsNullOrWhiteSpace(settings.ApiKey))
             request.Headers.TryAddWithoutValidation(settings.ApiKeyHeader, settings.ApiKey);
 
+        // Verifying the files can take a while.
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(120));
-        using var response = await httpClients.CreateClient(HttpClientName).SendAsync(request, timeout.Token);
+        timeout.CancelAfter(TimeSpan.FromMinutes(5));
+        var client = httpClients.CreateClient(HttpClientName);
+        client.Timeout = Timeout.InfiniteTimeSpan;
+        using var response = await client.SendAsync(request, timeout.Token);
         return new ApiAnswer((int)response.StatusCode, await response.Content.ReadAsStringAsync(timeout.Token));
     }
 }

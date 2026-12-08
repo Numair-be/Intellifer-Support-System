@@ -119,19 +119,20 @@ Clients can send encrypted email to the support address: either the whole email 
 2. In `.env`: `SMIME_CERTS_DIR=/mnt/c/certs` (that folder as WSL sees it), `SMIME_PFX_PATH=/certs/<file>.pfx` (always `/certs/`: that is the folder inside the hub) and `SMIME_PFX_PASSWORD=<its password>` (in single quotes if it contains `$`).
 3. Run `./deploy.sh`.
 
-**Encrypted email skips the usual rules.** It always opens a ticket: no keyword check and no waiting for the conversation to go quiet. Each encrypted email gets its own ticket and its own status updates, even when Gmail puts several in one thread. The sender must still be an Odoo client contact, because that is how the hub knows the project.
+**Encrypted email has its own rules.** No keyword check, no waiting for the conversation to go quiet, and the sender does not have to be an Odoo client contact. Each encrypted email is its own conversation, even when Gmail puts several in one thread. Encrypted email the support address sends to itself is read too (other mail from the mailbox itself is skipped). Its files go to the verification API (below); **only when the API accepts them (2xx)** is an intake created, always in `ENCRYPTED_MAIL_PLANE_PROJECT` (`IDP Crane`), with the API's answer in the description. The employees assigned to that project in Odoo are told, and the sender gets the usual acknowledgement and status updates. No intake is created when the email cannot be decrypted, has no files, or the API refuses them; the reason is kept on the message (`plane_error`).
 
-**Files go to an API.** Each file in a decrypted email is uploaded on its own to `ENCRYPTED_MAIL_API_URL`:
+**Files go to an API.** The files of each decrypted email are uploaded together, in one request, to `ENCRYPTED_MAIL_API_URL` (query string included):
 
 ```
-POST <ENCRYPTED_MAIL_API_URL>
-Content-Type: multipart/form-data   (the file in the field ENCRYPTED_MAIL_API_FILE_FIELD, "file" by default, with its name and type)
-X-Hub-Delivery: <id of this file, the same on every retry>
-X-Hub-Email-Id: <Gmail id of the email>
+POST http://192.168.1.13:8090/api/verify-false-negatives?format=json
+Content-Type: multipart/form-data   (each file in its own field, with its name and type)
+X-Hub-Email-Id: <Gmail id of the email, the same on every retry>
 X-Api-Key: <ENCRYPTED_MAIL_API_KEY>   (header name from ENCRYPTED_MAIL_API_KEY_HEADER; left out when no key is set)
 ```
 
-The API's status and response body are kept (up to 100,000 characters) and shown by `GET /api/emails/encrypted`. A 2xx answer counts as done and the stored file is deleted. A 5xx, 408 or 429 answer, a timeout or no answer is retried with backoff (1 minute, doubling, at most 2 hours apart, 10 tries). Any other answer (a 4xx) is kept as a refusal and not retried. Until `ENCRYPTED_MAIL_API_URL` is set, files wait in the `encrypted_mail_files` queue.
+`ENCRYPTED_MAIL_API_FILES` says which file goes in which field, by a word in the file name: `bom_file=bom,verification_result_file=verification,tc_extracted_file=tc_extracted` (the default). Every field needs exactly one file; otherwise the email is not sent and the reason is kept. Files no field asks for are left out.
+
+The API's status and response body are kept (up to 100,000 characters) on each file and shown by `GET /api/emails/encrypted`. A 2xx answer counts as done and the stored files are deleted. A 5xx, 408 or 429 answer, a timeout (5 minutes) or no answer is retried with backoff (1 minute, doubling, at most 2 hours apart, 10 tries). Any other answer (a 4xx) is kept as a refusal and not retried. Until `ENCRYPTED_MAIL_API_URL` is set, files wait in the `encrypted_mail_files` queue.
 
 **Check it by hand** (inside the running worker; changes nothing: no tickets, no database, no labels):
 
@@ -144,6 +145,12 @@ docker compose exec hub-worker dotnet Intellifer.Hub.Worker.dll --check-encrypte
 ```
 
 This also works for email the hub itself ignores, such as one the support address sent to itself.
+
+To run the **real** flow for encrypted email that arrived before the hub could read it (API upload, intake, team notification), add `--process` with a `--query` that finds only those emails:
+
+```bash
+docker compose exec hub-worker dotnet Intellifer.Hub.Worker.dll --check-encrypted --query 'subject:"CRANE relay package 14800"' --process
+```
 
 List encrypted emails, newest first, with whether each was decrypted, the reason if not, the client and the Plane ticket:
 

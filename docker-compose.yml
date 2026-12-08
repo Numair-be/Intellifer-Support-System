@@ -113,7 +113,8 @@ services:
       EncryptedMail__ApiUrl: ${ENCRYPTED_MAIL_API_URL:-}
       EncryptedMail__ApiKey: ${ENCRYPTED_MAIL_API_KEY:-}
       EncryptedMail__ApiKeyHeader: ${ENCRYPTED_MAIL_API_KEY_HEADER:-X-Api-Key}
-      EncryptedMail__FileField: ${ENCRYPTED_MAIL_API_FILE_FIELD:-file}
+      EncryptedMail__PlaneProject: ${ENCRYPTED_MAIL_PLANE_PROJECT:-IDP Crane}
+      EncryptedMail__FileFields: ${ENCRYPTED_MAIL_API_FILES:-bom_file=bom,verification_result_file=verification,tc_extracted_file=tc_extracted}
       OpenWa__BaseUrl: http://openwa:2785
       OpenWa__ApiKey: ${WA_API_KEY:-dev-only-openwa-api-key}
       OpenWa__WebhookSecret: ${OPENWA_WEBHOOK_SECRET:-dev-only-openwa-secret}

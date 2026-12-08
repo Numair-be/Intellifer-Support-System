@@ -41,7 +41,9 @@ public sealed class PlaneQueue(HubDbContext db) : IPlaneQueue
                 db.Messages
                     .Where(other => other.ConversationId == message.ConversationId && other.PlaneState == PlaneSyncState.Sent)
                     .Max(other => (DateTimeOffset?)other.ReceivedAt),
-                message.Encrypted))
+                message.Encrypted,
+                message.ExternalMessageId,
+                message.DecryptionError))
             .AsNoTracking()
             .ToListAsync(cancellationToken);
     }
@@ -135,6 +137,11 @@ public sealed class PlaneQueue(HubDbContext db) : IPlaneQueue
                 .SetProperty(message => message.PlaneNextAttemptAt, retryAt),
                 cancellationToken);
     }
+
+    public Task DeferAsync(Guid messageId, DateTimeOffset until, CancellationToken cancellationToken) =>
+        db.Messages
+            .Where(message => message.Id == messageId)
+            .ExecuteUpdateAsync(update => update.SetProperty(message => message.PlaneNextAttemptAt, until), cancellationToken);
 
     public async Task MarkSkippedAsync(Guid messageId, string reason, CancellationToken cancellationToken)
     {
