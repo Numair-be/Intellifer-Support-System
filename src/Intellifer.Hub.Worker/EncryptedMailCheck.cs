@@ -16,6 +16,8 @@ namespace Intellifer.Hub.Worker;
 ///   dotnet Intellifer.Hub.Worker.dll --check-encrypted --query "..." --process
 ///       hands the emails found to the hub as if they had just arrived: the real flow (API upload, IDP Crane intake,
 ///       team notification), for mail that arrived before the hub could read it
+///   dotnet Intellifer.Hub.Worker.dll --check-encrypted --query "..." --no-upload --save
+///       also writes the decrypted files to /tmp/decrypted/<email id>/ inside the container
 ///   dotnet Intellifer.Hub.Worker.dll --check-encrypted --show-api
 ///       lists the API's upload endpoints from its OpenAPI description
 /// </summary>
@@ -72,6 +74,8 @@ public static class EncryptedMailCheck
             ready.Add(mail.Id);
             Console.WriteLine("   decrypted OK");
             Console.WriteLine($"   text: {Preview(content.Text ?? content.Html)}");
+            if (args.Contains("--save"))
+                Console.WriteLine($"   saved to {Save(mail.Id, content)}");
             Console.WriteLine($"   files: {(content.Files.Count == 0 ? "none" : string.Join(", ", content.Files.Select(file => $"{file.FileName} ({file.ContentType}, {file.Data.Length:N0} bytes)")))}");
             if (!upload || !options.IsConfigured)
                 continue;
@@ -176,6 +180,25 @@ public static class EncryptedMailCheck
             ? properties.EnumerateObject().Select(property =>
                 $"{property.Name}{(property.Value.TryGetProperty("format", out var format) && format.GetString() == "binary" ? " (file)" : "")}{(required.Contains(property.Name) ? " *required" : "")}")
             : [];
+    }
+
+    /// <summary>Writes the decrypted text and files to /tmp/decrypted/&lt;email id&gt;/; returns the folder.</summary>
+    private static string Save(string emailId, DecryptedContent content)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "decrypted", string.Concat(emailId.Where(char.IsLetterOrDigit)));
+        Directory.CreateDirectory(folder);
+        if (!string.IsNullOrWhiteSpace(content.Text))
+            File.WriteAllText(Path.Combine(folder, "_email-text.txt"), content.Text);
+        if (!string.IsNullOrWhiteSpace(content.Html))
+            File.WriteAllText(Path.Combine(folder, "_email-text.html"), content.Html);
+        foreach (var file in content.Files)
+        {
+            // The name came from the email: keep only its last part, so it cannot point outside the folder.
+            var name = Path.GetFileName(file.FileName.Replace('\\', '/'));
+            File.WriteAllBytes(Path.Combine(folder, string.IsNullOrWhiteSpace(name) || name is "." or ".." ? "file" : name), file.Data);
+        }
+
+        return folder;
     }
 
     private static string? Value(string[] args, string name)
