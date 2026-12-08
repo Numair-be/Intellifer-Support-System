@@ -14,6 +14,7 @@ public sealed class GmailInboundSync(
     IOptions<GmailOptions> options,
     IOptions<PlaneOptions> planeOptions,
     IEncryptedMailOutbox encryptedOutbox,
+    IOptions<EncryptedMailOptions> encryptedOptions,
     TimeProvider clock,
     ILogger<GmailInboundSync> logger)
 {
@@ -165,6 +166,18 @@ public sealed class GmailInboundSync(
             if (fetched.Encrypted)
                 threadKey = $"{threadKey}#{fetched.Id}";
             var images = await DownloadImagesAsync(fetched, cancellationToken);
+            // Encrypted email: the verification result file also goes on the intake (ENCRYPTED_MAIL_ATTACH_FIELDS).
+            if (fetched.Encrypted && fetched.Decrypted is { Files.Count: > 0 } files)
+            {
+                var maxBytes = planeOptions.Value.AttachmentMaxBytes;
+                images = images.Concat(IntakeFiles.Pick(encryptedOptions.Value, files.Files)
+                        .Where(file => !InboundAttachment.IsImage(file.ContentType))
+                        .Select(file => file.Data.LongLength > maxBytes
+                            ? new InboundAttachment(file.FileName, file.ContentType, file.Data.LongLength, SkipReason: TooLarge(file.Data.LongLength, maxBytes))
+                            : new InboundAttachment(file.FileName, file.ContentType, file.Data.LongLength, file.Data)))
+                    .ToList();
+            }
+
             await intake.AcceptAsync(new InboundMessage
             {
                 Channel = ChannelType.Email,

@@ -123,7 +123,34 @@ public sealed class GmailInboundSyncTests
         var encrypted = intake.Messages.Single(message => message.ExternalMessageId == "secret");
         Assert.True(encrypted.Encrypted);
         Assert.Equal("t-1#secret", encrypted.ThreadKey);
+        Assert.Empty(encrypted.Attachments); // app.log fits no field that is attached
         Assert.Equal("t-2", intake.Messages.Single(message => message.ExternalMessageId == "plain").ThreadKey);
+    }
+
+    [Fact]
+    public async Task Encrypted_mail_attaches_its_verification_result_file_to_the_intake()
+    {
+        var mailbox = new FakeMailbox
+        {
+            Profile = new GmailProfile("support@example.com", "100"),
+            RecentIds = ["crane"],
+            History = new GmailHistoryPage("150", [])
+        };
+        var files = new List<MailFile>
+        {
+            new("verification.txt", "text/plain", "result"u8.ToArray()),
+            new("bom.txt", "text/plain", "bom"u8.ToArray()),
+            new("mtc.pdf", "application/pdf", [1])
+        };
+        mailbox.Messages["crane"] = Message("crane", "t-1", "alerts@crane.example", "CRANE relay package 14800", "")
+            with { Encrypted = true, Decrypted = new DecryptedContent(null, null, null, files) };
+        var intake = new MemoryIntake();
+
+        await Create(mailbox, new MemoryHistory(), intake, new MemoryHealth()).RunOnceAsync(CancellationToken.None);
+
+        var attached = Assert.Single(Assert.Single(intake.Messages).Attachments);
+        Assert.Equal(("verification.txt", "text/plain"), (attached.FileName, attached.ContentType));
+        Assert.Equal("result"u8.ToArray(), attached.Data);
     }
 
     [Fact]
@@ -188,6 +215,7 @@ public sealed class GmailInboundSyncTests
             Microsoft.Extensions.Options.Options.Create(new GmailOptions { BootstrapDays = 7, BootstrapMaxMessages = 20 }),
             Microsoft.Extensions.Options.Options.Create(new PlaneOptions()),
             outbox ?? new MemoryOutbox(),
+            Microsoft.Extensions.Options.Options.Create(new EncryptedMailOptions()),
             TimeProvider.System,
             NullLogger<GmailInboundSync>.Instance);
 

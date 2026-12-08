@@ -21,6 +21,9 @@ public sealed class EncryptedMailOptions
     /// </summary>
     public string FileFields { get; set; } = "bom_file=bom,verification_result_file=verification,tc_extracted_file=tc_extracted";
 
+    /// <summary>The files (named by their form field above) that are also attached to the intake, comma-separated.</summary>
+    public string AttachFields { get; set; } = "verification_result_file";
+
     /// <summary>The Plane project that gets an intake once the API accepts an encrypted email's files.</summary>
     public string PlaneProject { get; set; } = "IDP Crane";
 
@@ -107,6 +110,26 @@ public static class UploadFields
         return twice is null
             ? (parts, null)
             : ([], $"{twice.First().File.FileName} matches several fields ({string.Join(", ", twice.Select(part => part.Field))}).");
+    }
+}
+
+/// <summary>The files to attach to the intake: those of the ENCRYPTED_MAIL_ATTACH_FIELDS fields, where exactly one file fits.</summary>
+public static class IntakeFiles
+{
+    public static IReadOnlyList<MailFile> Pick(EncryptedMailOptions options, IReadOnlyList<MailFile> files)
+    {
+        var wanted = (options.AttachFields ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var words = (options.FileFields ?? "")
+            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(rule => rule.Split('=', 2, StringSplitOptions.TrimEntries))
+            .Where(rule => rule.Length == 2 && wanted.Contains(rule[0], StringComparer.OrdinalIgnoreCase) && rule[1].Length > 0)
+            .Select(rule => rule[1]);
+        return words
+            .Select(word => files.Where(file => file.FileName.Contains(word, StringComparison.OrdinalIgnoreCase)).ToList())
+            .Where(matches => matches.Count == 1)
+            .Select(matches => matches[0])
+            .Distinct()
+            .ToList();
     }
 }
 
